@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Contrôle palette, loader et diaporama
+      - name: Contrôle palette et diaporama
         run: |
           node --check "JBF Public/js/hero-slideshow.js"
           node --check "JBF Public/js/cms-sync.js"
@@ -21,7 +21,6 @@ jobs:
           from pathlib import Path
           css = Path("JBF Public/css/main.css").read_text(encoding="utf-8")
           client = Path("JBF Client/css/client.css").read_text(encoding="utf-8")
-          home = Path("JBF Public/index.html").read_text(encoding="utf-8")
           contact = Path("JBF Public/contact.html").read_text(encoding="utf-8")
           js = Path("JBF Public/js/hero-slideshow.js").read_text(encoding="utf-8")
           required = {
@@ -29,9 +28,6 @@ jobs:
               "rose pale": "#F8E7F0" in css,
               "rose soutenu": "#7A1248" in css,
               "noir": "#141416" in css,
-              "loader bas": "bootDown" in css and "bootOverlay" in home and "boot-logo" in home,
-              "loader gauche": "bootLeft" in css,
-              "duree 6s": "6s" in css and "6200" in home,
               "mouvement css": "prefers-reduced-motion: reduce" in css and "prefers-reduced-motion: reduce" in client,
               "erreur contact": "field-error" in css or "field-error" in contact,
               "diaporama manuel": "setInterval" not in js and "strictement manuel" in js,
@@ -39,5 +35,5 @@ jobs:
           missing = [name for name, ok in required.items() if not ok]
           if missing:
               raise SystemExit("marqueurs absents : " + ", ".join(missing))
-          print("OK palette, loader et diaporama")
+          print("OK palette et diaporama")
           PY

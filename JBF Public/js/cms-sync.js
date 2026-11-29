@@ -363,10 +363,9 @@
         document.querySelectorAll('a[href*="wa.me"]').forEach((a) => {
           a.href = waHref;
           a.title = 'Contacter JBF Service sur WhatsApp (' + rawWa + ')';
-          const floatingLabel = a.querySelector('.whatsapp-floating-number');
-          if (floatingLabel) {
-            floatingLabel.textContent = waLabel;
+          if (a.classList.contains('whatsapp-floating-btn')) {
             a.setAttribute('aria-label', waLabel);
+            a.querySelectorAll('.whatsapp-floating-number, span').forEach(function (el) { el.remove(); });
             return;
           }
           if (a.querySelector('svg, i, img')) return;
@@ -375,7 +374,7 @@
           }
         });
         document.querySelectorAll('.cms-contact-whatsapp').forEach((el) => {
-          if (el.classList.contains('whatsapp-floating-number')) return;
+          if (el.closest('.whatsapp-floating-btn')) return;
           if (el.matches('a[href*="wa.me"]')) return;
           el.textContent = rawWa;
         });
