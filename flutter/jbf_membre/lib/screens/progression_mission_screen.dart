@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
 import '../models/membre_models.dart';
+import '../services/auth_service.dart';
 
 class ProgressionMissionScreen extends StatefulWidget {
   final MembreUser user;
@@ -33,7 +35,7 @@ class _ProgressionMissionScreenState extends State<ProgressionMissionScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -63,7 +65,7 @@ class _ProgressionMissionScreenState extends State<ProgressionMissionScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -94,7 +96,7 @@ class _ProgressionMissionScreenState extends State<ProgressionMissionScreen> {
           ],
         ),
         content: SizedBox(
-          width: 480,
+          width: AppLayout.dialogWidth(context, 480),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -131,27 +133,50 @@ class _ProgressionMissionScreenState extends State<ProgressionMissionScreen> {
 
               try {
                 final etapeId = etape['id'];
-                final url = '${AppConfig.apiBaseUrl}/membre/missions/${_selectedMission!['id']}/etapes/$etapeId/valider';
-                await http.put(
-                  Uri.parse(url),
-                  headers: {'Content-Type': 'application/json'},
+                final res = await http.patch(
+                  Uri.parse('${AppConfig.supabaseUrl}/rest/v1/mission_etapes?id=eq.$etapeId'),
+                  headers: {
+                    'apikey': AppConfig.supabaseAnonKey,
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
+                    'Content-Type': 'application/json',
+                    'Prefer': 'return=minimal',
+                  },
                   body: jsonEncode({
-                    'membre_id': widget.user.id,
+                    'est_acheve_par_membre': true,
+                    'valide_par_membre_id': widget.user.id,
+                    'date_achevement_membre': DateTime.now().toIso8601String(),
                     'observations_membre': notesCtrl.text.trim(),
                     'preuves_photos': [photoCtrl.text.trim()],
                     'coordonnees_gps': gpsCtrl.text.trim(),
                   }),
                 );
+                if (!mounted) return;
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('La validation n\'a pas pu être enregistrée (HTTP ${res.statusCode}).'),
+                      backgroundColor: AppConfig.dangerRed,
+                    ),
+                  );
+                  return;
+                }
 
                 _loadEtapes(_selectedMission!['id']);
-                if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Étape validée et transmise à la Direction JBF pour approbation !'),
                     backgroundColor: AppConfig.successGreen,
                   ),
                 );
-              } catch (_) {}
+              } catch (_) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('La validation n\'a pas pu être enregistrée.'),
+                    backgroundColor: AppConfig.dangerRed,
+                  ),
+                );
+              }
             },
             child: const Text('Valider & Transmettre à l\'Admin'),
           ),

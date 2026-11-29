@@ -1,6 +1,9 @@
+// Écran non branché dans la navigation : la création des sous-admins se fait dans Gestion Utilisateurs.
+// Conservé pour éviter une suppression large ; ne pas l'ajouter au menu (doublon).
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
 import '../models/admin_models.dart';
 import '../services/supabase_service.dart';
 
@@ -35,7 +38,7 @@ class _SousAdminsScreenState extends State<SousAdminsScreen> {
   void _showAddSousAdminDialog() {
     final nameCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
-    final passCtrl = TextEditingController(text: 'Services+243JBF');
+    final passCtrl = TextEditingController();
     final Set<String> perms = {'dashboard', 'missions'};
 
     showDialog(
@@ -51,7 +54,7 @@ class _SousAdminsScreenState extends State<SousAdminsScreen> {
           ),
           content: SingleChildScrollView(
             child: SizedBox(
-              width: 500,
+              width: AppLayout.dialogWidth(context, 500),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -69,7 +72,7 @@ class _SousAdminsScreenState extends State<SousAdminsScreen> {
                   TextField(
                     controller: passCtrl,
                     decoration: const InputDecoration(
-                      hintText: 'ex: Services+243JBF',
+                      hintText: 'Mot de passe du compte Auth',
                       helperText: 'Ce mot de passe servira au sous-administrateur pour se connecter au portail Admin.',
                     ),
                   ),
@@ -160,7 +163,7 @@ class _SousAdminsScreenState extends State<SousAdminsScreen> {
 
   void _showSousAdminDetailsDialog(SousAdminItem sa) {
     bool showPassword = false;
-    final passToDisplay = (sa.password != null && sa.password!.isNotEmpty) ? sa.password! : 'Services+243JBF';
+    final passToDisplay = '';
 
     showDialog(
       context: context,
@@ -218,7 +221,7 @@ class _SousAdminsScreenState extends State<SousAdminsScreen> {
             ],
           ),
           content: SizedBox(
-            width: 500,
+            width: AppLayout.dialogWidth(context, 500),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -364,7 +367,7 @@ class _SousAdminsScreenState extends State<SousAdminsScreen> {
   void _showEditSousAdminDialog(SousAdminItem sa) {
     final nameCtrl = TextEditingController(text: sa.fullName);
     final emailCtrl = TextEditingController(text: sa.email);
-    final passCtrl = TextEditingController(text: sa.password ?? 'Services+243JBF');
+    final passCtrl = TextEditingController();
     bool isActive = sa.isActive;
 
     final Map<String, String> availablePages = {

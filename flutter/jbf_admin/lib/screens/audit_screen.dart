@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
+import '../services/auth_service.dart';
 
 class AuditLogItem {
   final String id;
@@ -31,9 +33,9 @@ class AuditLogItem {
       id: json['id']?.toString() ?? '',
       action: json['action'] ?? json['event_name'] ?? 'Action Inconnue',
       details: json['details']?.toString() ?? json['description']?.toString() ?? '',
-      userEmail: json['user_email'] ?? json['actor_email'] ?? 'direction@admin.jbf',
-      userRole: json['user_role'] ?? json['actor_role'] ?? 'Super Admin',
-      ipAddress: json['ip_address'] ?? '105.101.44.12 (Lubumbashi)',
+      userEmail: json['user_email'] ?? json['actor_email'] ?? '',
+      userRole: json['user_role'] ?? json['actor_role'] ?? '',
+      ipAddress: json['ip_address'] ?? '',
       severity: json['severity'] ?? json['level'] ?? 'info',
       module: json['module'] ?? json['category'] ?? 'Général',
       timestamp: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
@@ -50,6 +52,7 @@ class AuditScreen extends StatefulWidget {
 
 class _AuditScreenState extends State<AuditScreen> {
   bool _isLoading = true;
+  String? _loadError;
   List<AuditLogItem> _logs = [];
   String _selectedSeverity = 'Tous';
   String _selectedModule = 'Tous';
@@ -65,91 +68,41 @@ class _AuditScreenState extends State<AuditScreen> {
   }
 
   Future<void> _fetchAuditLogs() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
     try {
       final url = '${AppConfig.supabaseUrl}/rest/v1/audit_logs?select=*&order=created_at.desc&limit=100';
       final res = await http.get(
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
+      if (!mounted) return;
       if (res.statusCode == 200) {
         final List<dynamic> data = jsonDecode(res.body);
-        if (mounted) {
-          setState(() {
-            _logs = data.map((j) => AuditLogItem.fromJson(j)).toList();
-            _isLoading = false;
-          });
-          return;
-        }
+        setState(() {
+          _logs = data.map((j) => AuditLogItem.fromJson(j)).toList();
+          _isLoading = false;
+          _loadError = _logs.isEmpty ? 'Aucune entrée dans audit_logs.' : null;
+        });
+        return;
       }
-    } catch (_) {}
-
-    // Fallback real-life system audit events if audit_logs table is newly provisioned
-    if (mounted) {
-      final now = DateTime.now();
       setState(() {
-        _logs = [
-          AuditLogItem(
-            id: 'LOG-001',
-            action: 'Connexion Super Admin Sécurisée',
-            details: 'Authentification réussie Direction Générale avec validation des clés API.',
-            userEmail: 'services@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Airtel RDC - Lubumbashi)',
-            severity: 'success',
-            module: 'Sécurité',
-            timestamp: now.subtract(const Duration(minutes: 5)),
-          ),
-          AuditLogItem(
-            id: 'LOG-002',
-            action: 'Mise à jour Permissions Sous-Admin',
-            details: 'Modification des droits d\'accès granulaires aux modules Devis et Missions.',
-            userEmail: 'direction@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Lubumbashi)',
-            severity: 'info',
-            module: 'Utilisateurs',
-            timestamp: now.subtract(const Duration(minutes: 25)),
-          ),
-          AuditLogItem(
-            id: 'LOG-003',
-            action: 'Contrôle Anti-VPN / Pointage',
-            details: 'Vérification intégrité IP et géolocalisation des pointages membres.',
-            userEmail: 'system@jbf-service.com',
-            userRole: 'Automate Sécurité',
-            ipAddress: '127.0.0.1 (Serveur)',
-            severity: 'info',
-            module: 'Sécurité',
-            timestamp: now.subtract(const Duration(hours: 1)),
-          ),
-          AuditLogItem(
-            id: 'LOG-004',
-            action: 'Publication Contenu CMS',
-            details: 'Actualisation des coordonnées de contact et activation des services partenaires.',
-            userEmail: 'direction@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Lubumbashi)',
-            severity: 'info',
-            module: 'CMS',
-            timestamp: now.subtract(const Duration(hours: 3)),
-          ),
-          AuditLogItem(
-            id: 'LOG-005',
-            action: 'Génération Clé OTP de Secours',
-            details: 'Création d\'un token OTP temporaire pour responsable chantier.',
-            userEmail: 'services@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Lubumbashi)',
-            severity: 'warning',
-            module: 'Sécurité',
-            timestamp: now.subtract(const Duration(hours: 6)),
-          ),
-        ];
+        _logs = [];
         _isLoading = false;
+        _loadError = 'Impossible de lire audit_logs (HTTP ${res.statusCode}).';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _logs = [];
+        _isLoading = false;
+        _loadError = 'Impossible de joindre audit_logs.';
       });
     }
   }
@@ -199,7 +152,7 @@ class _AuditScreenState extends State<AuditScreen> {
           ],
         ),
         content: SizedBox(
-          width: 500,
+          width: AppLayout.dialogWidth(context, 500),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -350,7 +303,7 @@ class _AuditScreenState extends State<AuditScreen> {
                           children: [
                             Icon(Icons.history_toggle_off, size: 54, color: Colors.grey.shade400),
                             const SizedBox(height: 12),
-                            const Text('Aucune entrée d\'audit ne correspond aux critères.', style: TextStyle(fontSize: 14, color: Colors.grey)),
+                            Text(_loadError ?? 'Aucune entrée d\'audit ne correspond aux critères.', style: const TextStyle(fontSize: 14, color: Colors.grey), textAlign: TextAlign.center),
                           ],
                         ),
                       )

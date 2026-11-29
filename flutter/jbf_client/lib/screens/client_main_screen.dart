@@ -236,13 +236,15 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
       drawer: isDesktop
           ? null
           : Drawer(
-              child: ListView(
+              child: SafeArea(
+                top: false,
+                child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
                   UserAccountsDrawerHeader(
                     decoration: const BoxDecoration(color: AppConfig.brandPink),
-                    accountName: Text(client?.companyName ?? 'Société Partenaire'),
-                    accountEmail: Text(client?.email ?? 'contact@client.cd'),
+                    accountName: Text(client?.companyName ?? 'Société Partenaire', overflow: TextOverflow.ellipsis),
+                    accountEmail: Text(client?.email ?? 'contact@client.cd', overflow: TextOverflow.ellipsis),
                     currentAccountPicture: CircleAvatar(
                       backgroundColor: Colors.white,
                       child: Text(
@@ -266,23 +268,83 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
                   ),
                 ],
               ),
+              ),
             ),
       bottomNavigationBar: isDesktop
           ? null
           : BottomNavigationBar(
-              currentIndex: _selectedIndex > 4 ? 0 : _selectedIndex,
-              onTap: (idx) => setState(() => _selectedIndex = idx),
+              currentIndex: _selectedIndex <= 3 ? _selectedIndex : 4,
+              onTap: (idx) {
+                if (idx <= 3) {
+                  setState(() => _selectedIndex = idx);
+                } else {
+                  _openMorePages();
+                }
+              },
               type: BottomNavigationBarType.fixed,
               selectedItemColor: AppConfig.brandPink,
               unselectedItemColor: Colors.grey.shade600,
+              selectedFontSize: 11,
+              unselectedFontSize: 11,
               items: const [
                 BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Dashboard'),
                 BottomNavigationBarItem(icon: Icon(Icons.description), label: 'Devis'),
                 BottomNavigationBarItem(icon: Icon(Icons.precision_manufacturing), label: 'Chantiers'),
                 BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'Factures'),
-                BottomNavigationBarItem(icon: Icon(Icons.support_agent), label: 'Support'),
+                BottomNavigationBarItem(icon: Icon(Icons.menu), label: 'Pages'),
               ],
             ),
+    );
+  }
+
+  void _openMorePages() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        Widget item(int index, IconData icon, String label) {
+          final selected = _selectedIndex == index;
+          return ListTile(
+            leading: Icon(icon, color: selected ? AppConfig.brandPink : Colors.grey.shade700),
+            title: Text(
+              label,
+              style: TextStyle(
+                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                color: selected ? AppConfig.brandPink : AppConfig.blackText,
+              ),
+            ),
+            selected: selected,
+            onTap: () {
+              Navigator.of(ctx).pop();
+              setState(() => _selectedIndex = index);
+            },
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Pages', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                ),
+                item(4, Icons.star, 'Avis & Évaluations'),
+                item(5, Icons.support_agent, 'Service Client 24/7'),
+                item(6, Icons.apartment, 'Profil & Paramètres'),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../utils/file_picker_helper.dart';
+import '../services/auth_service.dart';
 
 class ServicesScreen extends StatefulWidget {
   const ServicesScreen({super.key});
@@ -43,7 +44,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 6));
 
@@ -76,7 +77,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?on_conflict=cle_nom'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json; charset=utf-8',
           'Prefer': 'resolution=merge-duplicates',
         },
@@ -100,7 +101,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json; charset=utf-8',
         },
         body: utf8.encode(jsonEncode({'est_actif': newStatus})),
@@ -150,7 +151,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       );
       setState(() {
@@ -468,7 +469,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/services_catalogue?id=eq.$srvId'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json; charset=utf-8',
                       },
                       body: utf8.encode(jsonEncode(payload)),
@@ -478,7 +479,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/services_catalogue'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json; charset=utf-8',
                       },
                       body: utf8.encode(jsonEncode(payload)),
@@ -736,7 +737,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/services_catalogue?on_conflict=code_service'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
             'Content-Type': 'application/json; charset=utf-8',
             'Prefer': 'resolution=merge-duplicates',
           },

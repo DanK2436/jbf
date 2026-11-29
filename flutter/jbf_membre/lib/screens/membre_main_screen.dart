@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
 import '../models/membre_models.dart';
 import '../services/auth_service.dart';
 import 'dashboard_screen.dart';
@@ -9,6 +12,8 @@ import 'chat_screen.dart';
 import 'resources_screen.dart';
 import 'devis_membre_screen.dart';
 import 'progression_mission_screen.dart';
+import 'timesheet_screen.dart';
+import 'fiches_paie_membre_screen.dart';
 import 'login_screen.dart';
 
 class MembreMainScreen extends StatefulWidget {
@@ -31,6 +36,8 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
     'Bibliothèque Documentaire HSE',
     'Devis & Base Locale Matériaux (Hors-Ligne)',
     'Feuille de Route & Progression des Missions',
+    'Mes Feuilles de Temps & Pointages',
+    'Mes fiches de paie',
   ];
 
   Widget _buildBody() {
@@ -53,6 +60,10 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
         return DevisMembreScreen(user: user);
       case 6:
         return ProgressionMissionScreen(user: user);
+      case 7:
+        return const TimesheetScreen();
+      case 8:
+        return const FichesPaieMembreScreen();
       default:
         return DashboardScreen(
           user: user,
@@ -192,12 +203,14 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 children: [
                   _buildNavItem(0, Icons.dashboard_outlined, Icons.dashboard, 'Tableau de Bord'),
-                  _buildNavItem(1, Icons.engineering_outlined, Icons.engineering, 'Mes Missions'),
+                  _buildNavItem(1, Icons.engineering_outlined, Icons.engineering, 'Missions & Chantiers'),
                   _buildNavItem(2, Icons.beach_access_outlined, Icons.beach_access, 'Mes Congés RH'),
                   _buildNavItem(3, Icons.chat_outlined, Icons.chat, 'Messagerie & Équipe'),
                   _buildNavItem(4, Icons.folder_outlined, Icons.folder, 'Bibliothèque HSE'),
                   _buildNavItem(5, Icons.request_quote_outlined, Icons.request_quote, 'Devis & BDD Matériaux'),
                   _buildNavItem(6, Icons.task_alt_outlined, Icons.task_alt, 'Progression Missions'),
+                  _buildNavItem(7, Icons.access_time_outlined, Icons.access_time, 'Feuilles de Temps & Pointages'),
+                  _buildNavItem(8, Icons.payments_outlined, Icons.payments, 'Mes fiches de paie'),
                 ],
               ),
             ),
@@ -207,12 +220,14 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
       drawer: isDesktop
           ? null
           : Drawer(
-              child: ListView(
+              child: SafeArea(
+                top: false,
+                child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
                   UserAccountsDrawerHeader(
                     decoration: const BoxDecoration(color: AppConfig.brandPink),
-                    accountName: Text(user?.fullName ?? 'Collaborateur'),
+                    accountName: Text(user?.fullName ?? 'Collaborateur', overflow: TextOverflow.ellipsis),
                     accountEmail: Text('${user?.matricule} • ${user?.email}'),
                     currentAccountPicture: CircleAvatar(
                       backgroundColor: Colors.white,
@@ -223,12 +238,14 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                     ),
                   ),
                   _buildDrawerItem(0, Icons.dashboard, 'Tableau de Bord'),
-                  _buildDrawerItem(1, Icons.engineering, 'Mes Missions'),
+                  _buildDrawerItem(1, Icons.engineering, 'Missions & Chantiers'),
                   _buildDrawerItem(2, Icons.beach_access, 'Mes Congés RH'),
                   _buildDrawerItem(3, Icons.chat, 'Messagerie & Équipe'),
                   _buildDrawerItem(4, Icons.folder, 'Bibliothèque HSE'),
                   _buildDrawerItem(5, Icons.request_quote, 'Devis & BDD Matériaux'),
                   _buildDrawerItem(6, Icons.task_alt, 'Progression Missions'),
+                  _buildDrawerItem(7, Icons.access_time, 'Mes Feuilles de Temps & Pointages'),
+                  _buildDrawerItem(8, Icons.payments, 'Mes fiches de paie'),
                   const Divider(),
                   ListTile(
                     leading: const Icon(Icons.settings, color: AppConfig.brandPink),
@@ -239,6 +256,7 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                     },
                   ),
                 ],
+              ),
               ),
             ),
     );
@@ -256,11 +274,16 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
           children: [
             Icon(Icons.badge, color: AppConfig.brandPink),
             SizedBox(width: 10),
-            Text('Profil & Paramètres du Compte'),
+            Expanded(
+              child: Text(
+                'Profil & Paramètres du Compte',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         content: SizedBox(
-          width: 480,
+          width: AppLayout.dialogWidth(ctx, 480),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -300,7 +323,7 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                 const SizedBox(height: 4),
                 Text('Province d\'Affectation : ${user?.province ?? "Haut-Katanga"}'),
                 const SizedBox(height: 4),
-                Text('Solde Congés Payés : ${user?.soldeConges ?? 18} jours'),
+                Text('Solde Congés Payés : ${user?.soldeConges != null ? '${user!.soldeConges} jours' : 'Non renseigné'}'),
                 const SizedBox(height: 14),
                 const Text('Paramètres & Coordonnées', style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
@@ -327,14 +350,122 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Paramètres et profil mis à jour avec succès.'),
-                  backgroundColor: AppConfig.successGreen,
-                ),
-              );
+            onPressed: () async {
+              final current = widget.authService.currentUser;
+              if (current == null) return;
+              final phone = phoneCtrl.text.trim();
+              final newPass = newPassCtrl.text.trim();
+              final token = current.token;
+              final headers = {
+                'apikey': AppConfig.supabaseAnonKey,
+                'Authorization': 'Bearer ${token.isNotEmpty ? token : AppConfig.supabaseAnonKey}',
+                'Content-Type': 'application/json',
+                'Prefer': 'return=minimal',
+              };
+              final payload = {
+                'phone': phone,
+                'telephone': phone,
+                'updated_at': DateTime.now().toIso8601String(),
+              };
+              try {
+                http.Response res;
+                if (current.id.isNotEmpty) {
+                  res = await http.patch(
+                    Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?id=eq.${current.id}'),
+                    headers: headers,
+                    body: jsonEncode(payload),
+                  );
+                  if (res.statusCode < 200 || res.statusCode >= 300) {
+                    res = await http.patch(
+                      Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.${Uri.encodeComponent(current.email)}'),
+                      headers: headers,
+                      body: jsonEncode(payload),
+                    );
+                  }
+                } else {
+                  res = await http.patch(
+                    Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.${Uri.encodeComponent(current.email)}'),
+                    headers: headers,
+                    body: jsonEncode(payload),
+                  );
+                }
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Le profil n\'a pas pu être enregistré (HTTP ${res.statusCode}).'),
+                        backgroundColor: AppConfig.dangerRed,
+                      ),
+                    );
+                  }
+                  return;
+                }
+
+                if (newPass.isNotEmpty) {
+                  if (token.isEmpty || token.startsWith('token-')) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Le téléphone a été enregistré, mais la session Auth ne permet pas de changer le mot de passe. Reconnectez-vous.'),
+                          backgroundColor: AppConfig.dangerRed,
+                        ),
+                      );
+                    }
+                    return;
+                  }
+                  final passRes = await http.put(
+                    Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
+                    headers: {
+                      'apikey': AppConfig.supabaseAnonKey,
+                      'Authorization': 'Bearer $token',
+                      'Content-Type': 'application/json',
+                    },
+                    body: jsonEncode({'password': newPass}),
+                  );
+                  if (passRes.statusCode < 200 || passRes.statusCode >= 300) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Téléphone enregistré, mais le mot de passe n\'a pas pu être mis à jour (HTTP ${passRes.statusCode}).'),
+                          backgroundColor: AppConfig.dangerRed,
+                        ),
+                      );
+                    }
+                    return;
+                  }
+                }
+
+                await widget.authService.updateCurrentUser(MembreUser(
+                  id: current.id,
+                  fullName: current.fullName,
+                  email: current.email,
+                  phone: phone,
+                  matricule: current.matricule,
+                  poste: current.poste,
+                  sectionNom: current.sectionNom,
+                  province: current.province,
+                  role: current.role,
+                  soldeConges: current.soldeConges,
+                  avatar: current.avatar,
+                  token: current.token,
+                ));
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                if (mounted) setState(() {});
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Paramètres et profil enregistrés. Ils seront conservés à la prochaine connexion.'),
+                      backgroundColor: AppConfig.successGreen,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Erreur: $e'), backgroundColor: AppConfig.dangerRed),
+                  );
+                }
+              }
             },
             child: const Text('Enregistrer'),
           ),

@@ -19,6 +19,9 @@
   function init3DForms() {
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReducedMotion) return;
+    if (window.JBF3D && typeof window.JBF3D.isEnabled === 'function' && window.JBF3D.isResolved && window.JBF3D.isResolved() && !window.JBF3D.isEnabled()) {
+      return;
+    }
 
     const targetSelectors = [
       '.login-container',
@@ -103,12 +106,24 @@
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init3DForms);
-  } else {
-    init3DForms();
+  function boot3DForms() {
+    const start = function () {
+      if (window.JBF3D && typeof window.JBF3D.isEnabled === 'function' && !window.JBF3D.isEnabled()) {
+        return;
+      }
+      init3DForms();
+    };
+    if (window.JBF3D && typeof window.JBF3D.whenReady === 'function') {
+      window.JBF3D.whenReady(start);
+    } else if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
   }
 
+  boot3DForms();
+
   // Support des ouvertures modales dynamiques
-  window.reinit3DForms = init3DForms;
+  window.reinit3DForms = boot3DForms;
 })();

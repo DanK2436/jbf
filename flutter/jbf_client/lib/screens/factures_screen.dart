@@ -3,6 +3,11 @@ import '../config/app_config.dart';
 import '../models/client_models.dart';
 import '../services/client_data_service.dart';
 import '../widgets/stat_badge.dart';
+import '../utils/company_identity.dart';
+import '../utils/document_pdf.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+import '../services/auth_service.dart';
 
 class FacturesScreen extends StatefulWidget {
   final ClientUser client;
@@ -32,6 +37,44 @@ class _FacturesScreenState extends State<FacturesScreen> {
       _factures = list;
       _isLoading = false;
     });
+  }
+
+
+  Future<void> _download(ClientFacture f) async {
+    try {
+      final company = await CompanyIdentity.load();
+      final lignes = <InvoiceLine>[];
+      if (f.id.isNotEmpty) {
+        try {
+          final res = await http.get(
+            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/facture_lignes?facture_id=eq.${Uri.encodeComponent(f.id)}&select=*&order=ordre.asc'),
+            headers: AuthService.restHeaders(),
+          ).timeout(const Duration(seconds: 6));
+          if (res.statusCode == 200) {
+            final list = jsonDecode(res.body);
+            if (list is List) {
+              for (final e in list) {
+                final m = Map<String, dynamic>.from(e);
+                lignes.add(InvoiceLine(
+                  designation: (m['designation'] ?? 'Non renseigné').toString(),
+                  quantite: num.tryParse('${m['quantite']}') ?? 1,
+                  prixUnitaire: num.tryParse('${m['prix_unitaire']}') ?? 0,
+                  montantHt: num.tryParse('${m['montant_ht']}') ?? 0,
+                ));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      final bytes = await DocumentPdf.buildInvoice(InvoiceDocument.fromFacture(f.raw, company, lignes: lignes));
+      final name = (f.reference.isNotEmpty ? f.reference : f.id).replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      await DocumentPdf.share(bytes, 'facture-$name.pdf');
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("La facture n'a pas pu être téléchargée.")),
+      );
+    }
   }
 
   Widget _buildSummaryCard(String title, double amount, Color bgColor, Color borderColor, Color titleColor, Color amountColor) {
@@ -191,6 +234,12 @@ class _FacturesScreenState extends State<FacturesScreen> {
                                       label: isPaye ? 'Payée' : 'En attente de paiement',
                                       color: isPaye ? AppConfig.successGreen : const Color(0xFFD97706),
                                     ),
+                                    ElevatedButton.icon(
+                                      onPressed: () => _download(f),
+                                      icon: const Icon(Icons.picture_as_pdf, size: 16),
+                                      label: const Text('Ouvrir / Télécharger'),
+                                      style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
+                                    ),
                                   ],
                                 ),
                               ],
@@ -202,25 +251,6 @@ class _FacturesScreenState extends State<FacturesScreen> {
 
                     const SizedBox(height: 20),
 
-                    // Banking & Wire Coordinates Card
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: const [
-                          Text('Coordonnées de Règlements Bancaires JBF Services RDC', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          SizedBox(height: 6),
-                          Text('• Rawbank RDC (USD & CDF) : Compte Société JBF Services SARL', style: TextStyle(fontSize: 12)),
-                          Text('• EquityBCDC RDC : Compte Opérations Industrielles', style: TextStyle(fontSize: 12)),
-                          Text('• Mentionnez impérativement votre référence devis/facture lors du virement.', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
               ),

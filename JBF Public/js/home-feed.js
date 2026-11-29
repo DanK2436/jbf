@@ -24,29 +24,52 @@
     return supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   }
 
+  function isPublishedArticle(row) {
+    if (!row) return false;
+    const statut = String(row.statut || '').toLowerCase().trim();
+    if (['brouillon', 'draft', 'archive', 'archivee', 'archivé', 'depublie', 'dépublié', 'unpublished'].includes(statut)) {
+      return false;
+    }
+    if (row.publie === false || row.publie === 'false' || row.est_publie === false || row.est_publie === 'false') {
+      return false;
+    }
+    if (row.publie === true || row.publie === 'true' || row.est_publie === true || row.est_publie === 'true') {
+      return true;
+    }
+    if (statut === 'publie' || statut === 'publié' || statut === 'published') {
+      return true;
+    }
+    return !statut;
+  }
+
   async function loadArticles(client) {
     try {
-      const cached = sessionStorage.getItem('jbf_cached_news');
+      const cached = sessionStorage.getItem('jbf_cached_news_v2');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Date.now() - parsed.ts < 300000) return parsed.data;
+        if (Date.now() - parsed.ts < 300000) {
+          return (parsed.data || []).filter(isPublishedArticle).slice(0, 3);
+        }
       }
     } catch (_) {}
 
     let { data, error } = await client
       .from('blog_posts')
-      .select('id, titre, categorie, resume, img_url, created_at')
-      .eq('publie', true)
+      .select('id, titre, categorie, resume, img_url, created_at, publie, statut')
       .order('created_at', { ascending: false })
-      .limit(3);
+      .limit(12);
 
     if (error || !data?.length) {
-      const legacy = await client.from('actualites').select('*').order('created_at', { ascending: false }).limit(3);
+      const legacy = await client
+        .from('actualites')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(12);
       data = legacy.data;
     }
-    const result = data || [];
+    const result = (data || []).filter(isPublishedArticle).slice(0, 3);
     try {
-      sessionStorage.setItem('jbf_cached_news', JSON.stringify({ ts: Date.now(), data: result }));
+      sessionStorage.setItem('jbf_cached_news_v2', JSON.stringify({ ts: Date.now(), data: result }));
     } catch (_) {}
     return result;
   }

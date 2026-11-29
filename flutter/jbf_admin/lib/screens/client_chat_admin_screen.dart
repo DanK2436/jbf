@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../services/auth_service.dart';
 
 class ClientChatItem {
   final String id;
@@ -72,7 +73,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?role=eq.client&select=*'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -103,7 +104,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?select=id,expediteur_id,expediteur_nom,canal_type,section_nom,message,created_at&canal_type=like.client_*&order=created_at.desc&limit=100'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -198,7 +199,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?$filter&order=created_at.asc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -206,7 +207,12 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
         final List<dynamic> list = jsonDecode(res.body);
         for (var row in list) {
           final dt = DateTime.tryParse(row['created_at'] ?? '') ?? DateTime.now();
-          final isAdmin = row['expediteur_id'] == 'admin' || (row['expediteur_nom'] ?? '').toString().contains('Direction');
+          final expId = (row['expediteur_id'] ?? '').toString();
+          final adminId = AuthService.instance?.currentUser?.id ?? '';
+          final isAdmin = expId == 'admin' ||
+              (adminId.isNotEmpty && expId == adminId) ||
+              (row['expediteur_avatar'] ?? '').toString() == 'DG' ||
+              (row['expediteur_nom'] ?? '').toString().contains('Direction');
           realMessages.add({
             'id': row['id']?.toString() ?? '',
             'sender': row['expediteur_nom'] ?? (isAdmin ? 'Direction Générale JBF' : client.clientName),
@@ -229,11 +235,18 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
   Future<void> _sendMessage() async {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty || _selectedClient == null) return;
+    if (_selectedClient!.id.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Impossible d'envoyer : aucun client identifié pour cette conversation.")),
+      );
+      return;
+    }
     _msgCtrl.clear();
 
     final now = DateTime.now();
     final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     final tempId = 'm-${now.millisecondsSinceEpoch}';
+    final adminId = AuthService.instance?.currentUser?.id ?? 'admin';
 
     setState(() {
       _messages.add({
@@ -243,55 +256,56 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
         'text': text,
         'time': timeStr,
         'isAdmin': true,
+        'pending': true,
       });
     });
 
     try {
-      final emailCanal = _selectedClient!.clientEmail.trim().isNotEmpty
-          ? 'client_${_selectedClient!.clientEmail.trim().toLowerCase()}'
-          : '';
-      final idCanal = 'client_${_selectedClient!.id}';
-      final primaryCanal = emailCanal.isNotEmpty ? emailCanal : idCanal;
-
-      await http.post(
+      final res = await http.post(
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
         headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          'Content-Type': 'application/json',
+          ...AuthService.restHeaders(),
+          'Prefer': 'return=representation',
         },
         body: jsonEncode({
-          'expediteur_id': 'admin',
+          'expediteur_id': adminId,
           'expediteur_nom': 'Direction Générale JBF',
           'expediteur_avatar': 'DG',
-          'canal_type': primaryCanal,
+          'canal_type': 'client_${_selectedClient!.id}',
           'section_nom': _selectedClient!.company,
           'message': text,
-          'created_at': now.toIso8601String(),
         }),
-      );
+      ).timeout(const Duration(seconds: 10));
 
-      // Si le canal ID est distinct du canal email, on poste un miroir pour assurer la réception
-      if (emailCanal.isNotEmpty && emailCanal != idCanal) {
-        await http.post(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'expediteur_id': 'admin',
-            'expediteur_nom': 'Direction Générale JBF',
-            'expediteur_avatar': 'DG',
-            'canal_type': idCanal,
-            'section_nom': _selectedClient!.company,
-            'message': text,
-            'created_at': now.toIso8601String(),
-          }),
-        );
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        String realId = tempId;
+        try {
+          final inserted = jsonDecode(res.body);
+          if (inserted is List && inserted.isNotEmpty) {
+            realId = inserted.first['id']?.toString() ?? tempId;
+          }
+        } catch (_) {}
+        if (mounted) {
+          setState(() {
+            final idx = _messages.indexWhere((m) => m['id'] == tempId);
+            if (idx != -1) {
+              _messages[idx]['id'] = realId;
+              _messages[idx]['pending'] = false;
+            }
+          });
+        }
+        return;
       }
     } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      _messages.removeWhere((m) => m['id'] == tempId);
+    });
+    _msgCtrl.text = text;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Le message n'a pas pu être remis à ce client. Réessayez.")),
+    );
   }
 
   Future<void> _deleteMessage(int index) async {
@@ -324,7 +338,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?id=eq.$msgId'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
             },
           );
         } catch (_) {}
@@ -369,7 +383,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?canal_type=eq.${Uri.encodeComponent(canal1)}'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
         if (canal2.isNotEmpty && canal2 != canal1) {
@@ -377,7 +391,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?canal_type=eq.${Uri.encodeComponent(canal2)}'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
             },
           );
         }

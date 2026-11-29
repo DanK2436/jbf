@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../models/membre_models.dart';
 import '../services/supabase_service.dart';
+import '../services/auth_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final MembreUser user;
@@ -121,7 +122,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?id=eq.${msg.id}'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
             'Content-Type': 'application/json',
           },
           body: jsonEncode({'message': newText}),

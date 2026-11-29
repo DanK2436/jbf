@@ -56,6 +56,46 @@
   </script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="css/client.css">
+
+  <style>
+    #facturePrintRoot { display: none; }
+    @media print {
+      body * { visibility: hidden !important; }
+      #facturePrintRoot, #facturePrintRoot * { visibility: visible !important; }
+      #facturePrintRoot {
+        display: block !important;
+        position: absolute;
+        left: 0; top: 0;
+        width: 100%;
+        background: #fff;
+        color: #111;
+        padding: 0;
+      }
+      .facture-modal-backdrop { position: static !important; background: transparent !important; padding: 0 !important; overflow: visible !important; }
+      .no-print { display: none !important; }
+    }
+    .facture-doc {
+      max-width: 820px;
+      margin: 0 auto;
+      background: #fff;
+      color: #111;
+      border: 1px solid #E5E7EB;
+      padding: 28px 32px;
+      font-family: "Times New Roman", Times, serif;
+    }
+    .facture-doc h1 { font-size: 1.35rem; margin: 0 0 4px; letter-spacing: 0.08em; }
+    .facture-doc table.lignes { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.92rem; }
+    .facture-doc table.lignes th { background: #F3F4F6; text-align: left; padding: 8px; border: 1px solid #D1D5DB; font-weight: 700; }
+    .facture-doc table.lignes td { padding: 8px; border: 1px solid #D1D5DB; }
+    .facture-doc .totaux { width: 280px; margin-left: auto; }
+    .facture-doc .totaux td { padding: 6px 8px; }
+    .facture-modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+      z-index: 80; display: flex; align-items: flex-start; justify-content: center;
+      overflow: auto; padding: 24px 16px;
+    }
+  </style>
+
 </head>
 <body>
 
@@ -196,6 +236,9 @@
   </div>
 </div>
 
+
+<div id="facturePrintRoot"></div>
+
 <script src="js/config.js"></script>
 <script src="js/whatsapp-config.js"></script>
 <script src="js/whatsapp-auth.js"></script>
@@ -203,6 +246,100 @@
 
 <script type="module">
   import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+  const UNITE = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize', 'dix-sept', 'dix-huit', 'dix-neuf'];
+  const DIZAINES = ['', '', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante', 'soixante', 'quatre-vingt', 'quatre-vingt'];
+
+  function belowHundred(n) {
+    if (n < 20) return UNITE[n];
+    const d = Math.floor(n / 10);
+    const u = n % 10;
+    if (d === 7 || d === 9) {
+      const base = d === 7 ? 'soixante' : 'quatre-vingt';
+      const rest = n - (d === 7 ? 60 : 80);
+      if (rest === 1 && d === 7) return 'soixante-et-onze';
+      return base + (rest ? '-' + UNITE[rest] : (d === 9 ? 's' : ''));
+    }
+    if (d === 8) {
+      if (u === 0) return 'quatre-vingts';
+      return 'quatre-vingt-' + UNITE[u];
+    }
+    if (u === 0) return DIZAINES[d];
+    if (u === 1 && d !== 8) return DIZAINES[d] + '-et-un';
+    return DIZAINES[d] + '-' + UNITE[u];
+  }
+
+  function belowThousand(n) {
+    if (n < 100) return belowHundred(n);
+    const c = Math.floor(n / 100);
+    const r = n % 100;
+    let head = c === 1 ? 'cent' : UNITE[c] + ' cent';
+    if (r === 0) return c > 1 ? head + 's' : head;
+    return head + ' ' + belowHundred(r);
+  }
+
+  function intToFr(n) {
+    n = Math.floor(Math.abs(n));
+    if (n === 0) return 'zéro';
+    const parts = [];
+    const milliards = Math.floor(n / 1e9);
+    const millions = Math.floor((n % 1e9) / 1e6);
+    const milliers = Math.floor((n % 1e6) / 1e3);
+    const reste = n % 1e3;
+    if (milliards) parts.push((milliards === 1 ? 'un milliard' : belowThousand(milliards) + ' milliards'));
+    if (millions) parts.push((millions === 1 ? 'un million' : belowThousand(millions) + ' millions'));
+    if (milliers) parts.push(milliers === 1 ? 'mille' : belowThousand(milliers) + ' mille');
+    if (reste) parts.push(belowThousand(reste));
+    return parts.join(' ');
+  }
+
+  function montantEnLettres(val, devise) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 'Non renseigné';
+    const sign = n < 0 ? 'moins ' : '';
+    const abs = Math.abs(n);
+    const entier = Math.floor(abs + 1e-9);
+    const cents = Math.round((abs - entier) * 100);
+    const mon = (devise || 'USD').toUpperCase() === 'CDF' ? 'francs congolais' : ((devise || 'USD').toUpperCase() === 'EUR' ? 'euros' : 'dollars américains');
+    let t = sign + intToFr(entier) + ' ' + mon;
+    if (cents) t += ' et ' + intToFr(cents) + ' centime' + (cents > 1 ? 's' : '');
+    return t;
+  }
+
+  function formatLubumbashiDate(iso, withTime) {
+    if (!iso) return 'Non renseigné';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Non renseigné';
+    const opts = {
+      timeZone: 'Africa/Lubumbashi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    };
+    if (withTime) {
+      opts.hour = '2-digit';
+      opts.minute = '2-digit';
+      opts.hour12 = false;
+    }
+    return new Intl.DateTimeFormat('fr-CD', opts).format(d) + ' (Lubumbashi, UTC+2)';
+  }
+
+  function money(val, devise) {
+    if (val === null || val === undefined || val === '') return 'Non renseigné';
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 'Non renseigné';
+    return n.toLocaleString('fr-CD', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (devise || 'USD');
+  }
+
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function labelOrEmpty(v) {
+    const t = (v || '').toString().trim();
+    return t || 'Non renseigné';
+  }
 
   let supabase = null;
   try {
@@ -216,8 +353,46 @@
     console.warn('[Supabase Factures Init]', err);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    loadClientFactures();
+  let factureCache = [];
+  let companyIdentity = {
+    nom: 'JBF Service SARL',
+    nif: '',
+    rccm: '',
+    idnat: '',
+    adresse: '',
+    email: '',
+    telephone: '',
+    tvaTaux: '',
+  };
+
+  async function loadCompanyIdentity() {
+    if (!supabase) return;
+    try {
+      const { data, error } = await supabase.from('config_cles_api').select('cle_nom,cle_valeur');
+      if (error || !Array.isArray(data)) return;
+      const map = {};
+      data.forEach((r) => { if (r.cle_nom) map[r.cle_nom] = r.cle_valeur || ''; });
+      if ((map.entreprise_nom || '').trim()) companyIdentity.nom = map.entreprise_nom.trim();
+      companyIdentity.nif = (map.entreprise_nif || '').trim();
+      companyIdentity.rccm = (map.entreprise_rccm || '').trim();
+      companyIdentity.idnat = (map.entreprise_idnat || '').trim();
+      companyIdentity.adresse = (map.entreprise_adresse || map.contact_adresse || '').trim();
+      companyIdentity.email = (map.entreprise_email || map.contact_email || '').trim();
+      companyIdentity.telephone = (map.entreprise_telephone || map.contact_appels || map.contact_whatsapp || '').trim();
+      companyIdentity.tvaTaux = (map.entreprise_tva_taux || '').trim();
+    } catch (_) {}
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    await loadCompanyIdentity();
+    await loadClientFactures();
+    const tbody = document.getElementById('facturesTableBody');
+    if (tbody) {
+      tbody.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-facture-id]');
+        if (btn) openFacture(btn.getAttribute('data-facture-id'));
+      });
+    }
   });
 
   async function loadClientFactures() {
@@ -228,50 +403,50 @@
 
     let list = [];
 
-    // --- Requête Supabase en direct (Données réelles) ---
-    if (supabase && (session.id || clientEmail)) {
+    // Table canonique `factures` (même source que l'app client et l'admin Finance).
+    if (supabase && (session.id || clientEmail || clientCompany)) {
       try {
-        let query = supabase
-          .from('demandes_devis')
+        const { data, error } = await supabase
+          .from('factures')
           .select('*')
-          .in('statut', ['valide', 'accepte', 'facture', 'paye'])
           .order('created_at', { ascending: false });
 
-        const { data, error } = await query;
-        if (!error && Array.isArray(data)) {
-          list = data.filter(d => 
-            (session.id && d.client_id === session.id) ||
-            (clientEmail && d.email && d.email.toLowerCase() === clientEmail) ||
-            (clientCompany && d.societe && d.societe.toLowerCase().includes(clientCompany.toLowerCase()))
-          );
+        if (error) {
+          tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;">Impossible de charger les factures${error.message ? ' : ' + escapeHtml(error.message) : ''}.</td></tr>`;
+          return;
+        } else if (Array.isArray(data)) {
+          const company = clientCompany.toLowerCase();
+          list = data.filter((d) => {
+            const cid = (d.client_id || '').toString();
+            const nom = (d.client_nom || d.client_name || '').toString().toLowerCase();
+            const mail = (d.client_email || d.email || '').toString().toLowerCase();
+            return (session.id && cid && cid === session.id) ||
+              (clientEmail && mail && mail === clientEmail) ||
+              (company && nom && (nom === company || nom.includes(company)));
+          });
         }
-      } catch(e) {
-        console.warn('[Supabase factures error]', e);
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;">Impossible de charger les factures. Vérifiez la connexion.</td></tr>`;
+        return;
       }
+    } else if (!supabase) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;">La connexion au service de facturation n'est pas disponible.</td></tr>`;
+      return;
     }
 
-    // Fallback stockage local synchronisé du client
-    if (list.length === 0) {
-      try {
-        const stored = localStorage.getItem('JBF_FACTURES_LOCAL');
-        if (stored) {
-          const localList = JSON.parse(stored);
-          list = localList.filter(f => !f.email || f.email.toLowerCase() === clientEmail);
-        }
-      } catch(e) {}
-    }
+    factureCache = list;
 
-    // Calcul des KPI réels de facturation
     let totalFactureUSD = 0;
     let nbPayees = 0;
     let nbAttente = 0;
 
     list.forEach(f => {
-      const montant = Number(f.montant_ttc || f.montant_estime || f.montant_ht || f.montant || 0);
-      totalFactureUSD += montant;
-      if (f.statut === 'paye' || f.statut === 'valide') {
+      const montant = Number(f.montant_ttc ?? f.montant_usd ?? f.montant ?? f.montant_ht ?? 0);
+      if (Number.isFinite(montant)) totalFactureUSD += montant;
+      const st = String(f.statut || '').toLowerCase();
+      if (st === 'paye' || st === 'payee' || st === 'acquittee' || st === 'valide') {
         nbPayees++;
-      } else {
+      } else if (st !== 'annulee' && st !== 'annule') {
         nbAttente++;
       }
     });
@@ -280,21 +455,20 @@
     const elAcquittees = document.getElementById('kpiFacturesAcquittees');
     const elAttente = document.getElementById('kpiFacturesEnAttente');
 
-    if (elTotalVal) elTotalVal.textContent = `$${totalFactureUSD.toLocaleString()} USD`;
+    if (elTotalVal) elTotalVal.textContent = `$${totalFactureUSD.toLocaleString('fr-CD')} USD`;
     if (elAcquittees) {
-      const pct = list.length > 0 ? Math.round((nbPayees / list.length) * 100) : 100;
+      const pct = list.length > 0 ? Math.round((nbPayees / list.length) * 100) : 0;
       elAcquittees.textContent = `${pct}%`;
     }
     if (elAttente) elAttente.textContent = `${nbAttente} Facture(s)`;
 
-    // Rendu du tableau avec données réelles
     if (!list || list.length === 0) {
       tbody.innerHTML = `
         <tr>
           <td colspan="7" style="text-align: center; padding: 48px 20px; color: var(--text-muted);">
             <i class="bi bi-receipt" style="font-size: 2.2rem; color: #CBD5E1; display: block; margin-bottom: 10px;"></i>
             <strong style="color: var(--text-primary); font-size: 0.95rem;">Aucune facture enregistrée pour votre compte.</strong><br>
-            <span style="font-size: 0.8rem; color: var(--text-muted);">Dès la validation contractuelle d'une prestation par notre direction, votre facture officielle en USD apparaîtra ici.</span>
+            <span style="font-size: 0.8rem; color: var(--text-muted);">Dès la validation contractuelle d'une prestation par notre direction, votre facture officielle apparaîtra ici.</span>
           </td>
         </tr>
       `;
@@ -302,24 +476,31 @@
     }
 
     tbody.innerHTML = list.map(f => {
-      const isPaid = f.statut === 'paye' || f.statut === 'valide';
-      const statusClass = isPaid ? 'valide' : 'en_attente';
-      const statusLabel = isPaid ? 'Payé / Reçu Émis' : 'En attente virement';
-      const dateStr = f.created_at ? new Date(f.created_at).toLocaleDateString('fr-CD') : 'Récemment';
-      const serviceName = Array.isArray(f.services) ? f.services.join(', ') : (f.service || f.prestation || 'Prestation JBF');
-      const montant = Number(f.montant_ttc || f.montant_estime || f.montant_ht || f.montant || 0);
+      const st = String(f.statut || '').toLowerCase();
+      const isPaid = st === 'paye' || st === 'payee' || st === 'acquittee' || st === 'valide';
+      const isLate = st === 'en_retard';
+      const statusClass = isPaid ? 'valide' : (isLate ? 'en_retard' : 'en_attente');
+      const statusLabel = isPaid ? 'Payée' : (isLate ? 'En retard' : (st === 'annulee' || st === 'annule' ? 'Annulée' : 'En attente'));
+      const dateStr = formatLubumbashiDate(f.date_emission || f.created_at, false);
+      const serviceName = labelOrEmpty(f.designation || f.libelle || f.description || f.objet);
+      const devise = f.devise || 'USD';
+      const ht = (f.montant_ht === null || f.montant_ht === undefined || f.montant_ht === '') ? 'Non renseigné' : money(f.montant_ht, devise);
+      const ttc = (f.montant_ttc === null || f.montant_ttc === undefined || f.montant_ttc === '')
+        ? ((f.montant_usd ?? f.montant) == null ? 'Non renseigné' : money(f.montant_usd ?? f.montant, devise))
+        : money(f.montant_ttc, devise);
+      const id = escapeHtml(f.id || '');
 
       return `
         <tr>
-          <td><strong>#FAC-${(f.id || '').toString().slice(-4).toUpperCase()}</strong></td>
+          <td><strong>${escapeHtml(labelOrEmpty(f.numero_facture || f.reference))}</strong></td>
           <td>${escapeHtml(serviceName)}</td>
-          <td>${dateStr}</td>
-          <td>$${montant.toLocaleString()} USD</td>
-          <td><strong style="color:var(--brand-pink);">$${montant.toLocaleString()} USD</strong></td>
+          <td>${escapeHtml(dateStr)}</td>
+          <td>${escapeHtml(ht)}</td>
+          <td><strong>${escapeHtml(ttc)}</strong></td>
           <td><span class="badge-status ${statusClass}">${statusLabel}</span></td>
           <td style="text-align:right;">
-            <button class="btn btn-secondary btn-sm" onclick="window.clientCore.showToast('Génération du bordereau officiel...', 'info')">
-              <i class="bi bi-file-earmark-arrow-down"></i> PDF Facture
+            <button type="button" class="btn btn-secondary btn-sm" data-facture-id="${id}">
+              <i class="bi bi-file-earmark-arrow-down"></i> Ouvrir / Imprimer
             </button>
           </td>
         </tr>
@@ -327,12 +508,127 @@
     }).join('');
   }
 
-  function escapeHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  async function openFacture(id) {
+    const f = factureCache.find((x) => String(x.id) === String(id));
+    if (!f) return;
+    const devise = f.devise || 'USD';
+    let lignes = [];
+    if (supabase && f.id) {
+      try {
+        const { data, error } = await supabase
+          .from('facture_lignes')
+          .select('*')
+          .eq('facture_id', f.id)
+          .order('ordre', { ascending: true });
+        if (!error && Array.isArray(data) && data.length) {
+          lignes = data;
+        }
+      } catch (_) {}
+    }
+    if (!lignes.length) {
+      const ht = f.montant_ht;
+      lignes = [{
+        designation: labelOrEmpty(f.designation || f.libelle || f.description || f.objet),
+        quantite: 1,
+        prix_unitaire: (ht === null || ht === undefined || ht === '') ? null : ht,
+        montant_ht: ht,
+      }];
+    }
+
+    const rows = lignes.map((l) => `
+      <tr>
+        <td>${escapeHtml(labelOrEmpty(l.designation))}</td>
+        <td style="text-align:right;">${l.quantite == null || l.quantite === '' ? 'Non renseigné' : escapeHtml(String(l.quantite))}</td>
+        <td style="text-align:right;">${money(l.prix_unitaire, devise)}</td>
+        <td style="text-align:right;">${money(l.montant_ht, devise)}</td>
+      </tr>
+    `).join('');
+
+    const c = companyIdentity;
+    const clientNom = labelOrEmpty(f.client_entreprise || f.client_nom || f.client_name);
+    const tvaTauxLine = c.tvaTaux ? `Taux TVA déclaré : ${escapeHtml(c.tvaTaux)} %` : 'Taux TVA : Non renseigné';
+    const ttcVal = f.montant_ttc ?? f.montant_usd ?? f.montant;
+    const arrete = ttcVal == null || ttcVal === ''
+      ? 'Arrêté de la présente facture : Non renseigné (montant TTC absent).'
+      : `Arrêté la présente facture à la somme de ${montantEnLettres(ttcVal, devise)} (${money(ttcVal, devise)} TTC).`;
+
+    const html = `
+      <div class="facture-modal-backdrop" id="factureModal">
+        <div>
+          <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnPrintFacture"><i class="bi bi-printer"></i> Imprimer / Enregistrer en PDF</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCloseFacture">Fermer</button>
+          </div>
+          <article class="facture-doc" id="factureDoc">
+            <header style="display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #111;padding-bottom:16px;">
+              <div>
+                <img src="../assets/logo.png" alt="Logo de l'établissement" style="height:56px;width:auto;object-fit:contain;">
+                <h1>FACTURE</h1>
+                <div style="font-size:0.85rem;color:#374151;">Modèle commercial — République Démocratique du Congo</div>
+              </div>
+              <div style="text-align:right;font-size:0.9rem;">
+                <strong>${escapeHtml(c.nom)}</strong><br>
+                Adresse : ${escapeHtml(labelOrEmpty(c.adresse))}<br>
+                NIF : ${escapeHtml(labelOrEmpty(c.nif))}<br>
+                RCCM : ${escapeHtml(labelOrEmpty(c.rccm))}<br>
+                IDNAT : ${escapeHtml(labelOrEmpty(c.idnat))}<br>
+                E-mail : ${escapeHtml(labelOrEmpty(c.email))}<br>
+                Tél. : ${escapeHtml(labelOrEmpty(c.telephone))}
+              </div>
+            </header>
+            <section style="display:flex;justify-content:space-between;gap:24px;margin:18px 0;font-size:0.95rem;">
+              <div>
+                <div style="font-size:0.75rem;letter-spacing:0.06em;color:#6B7280;">CLIENT</div>
+                <strong>${escapeHtml(clientNom)}</strong><br>
+                Adresse : ${escapeHtml(labelOrEmpty(f.client_adresse))}<br>
+                NIF client : ${escapeHtml(labelOrEmpty(f.client_nif))}<br>
+                E-mail : ${escapeHtml(labelOrEmpty(f.client_email))}
+              </div>
+              <div style="text-align:right;">
+                <div>N° facture : <strong>${escapeHtml(labelOrEmpty(f.numero_facture || f.reference))}</strong></div>
+                <div>Date d'émission : ${escapeHtml(formatLubumbashiDate(f.date_emission || f.created_at, false))}</div>
+                <div>Date d'échéance : ${escapeHtml(formatLubumbashiDate(f.date_echeance, false))}</div>
+                <div>Devise : ${escapeHtml(devise)}</div>
+                <div>Statut : ${escapeHtml(labelOrEmpty(f.statut))}</div>
+              </div>
+            </section>
+            <table class="lignes">
+              <thead>
+                <tr>
+                  <th>Désignation des prestations</th>
+                  <th style="text-align:right;">Qté</th>
+                  <th style="text-align:right;">Prix unitaire HT</th>
+                  <th style="text-align:right;">Montant HT</th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+            <table class="totaux">
+              <tr><td>Total HT</td><td style="text-align:right;">${money(f.montant_ht, devise)}</td></tr>
+              <tr><td>TVA</td><td style="text-align:right;">${money(f.montant_tva, devise)}</td></tr>
+              <tr><td colspan="2" style="font-size:0.8rem;color:#6B7280;">${tvaTauxLine} — aucun taux n'est inventé.</td></tr>
+              <tr><td><strong>Total TTC</strong></td><td style="text-align:right;"><strong>${money(ttcVal, devise)}</strong></td></tr>
+            </table>
+            <p style="margin-top:20px;font-style:italic;">${escapeHtml(arrete)}</p>
+            <p style="font-size:0.8rem;color:#6B7280;">Les mentions légales absentes apparaissent comme « Non renseigné ». Elles peuvent être complétées dans l'administration CMS.</p>
+          </article>
+        </div>
+      </div>
+    `;
+
+    const root = document.getElementById('facturePrintRoot');
+    root.style.display = 'block';
+    root.innerHTML = html;
+    const close = () => { root.style.display = 'none'; root.innerHTML = ''; };
+    document.getElementById('btnCloseFacture').addEventListener('click', close);
+    document.getElementById('factureModal').addEventListener('click', (e) => {
+      if (e.target.id === 'factureModal') close();
+    });
+    document.getElementById('btnPrintFacture').addEventListener('click', () => {
+      window.print();
+    });
   }
 </script>
 
 </body>
 </html>
-

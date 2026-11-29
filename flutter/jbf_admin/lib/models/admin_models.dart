@@ -24,14 +24,43 @@ class AdminUser {
     return permissions.contains(module);
   }
 
+  /// Sous-admin: `profiles.role` contient « sous » (`sous_admin`, « Sous-Administrateur »).
+  /// Le rôle l'emporte sur une permission « * ».
+  bool get isSousAdmin {
+    final r = role.toLowerCase();
+    return r.contains('sous');
+  }
+
+  /// Admin général: rôle admin / direction / super / administrateur, hors sous-admin.
+  /// Champs utilisés: `profiles.role` (titre normalisé par [fromJson]).
+  bool get isGeneralAdmin {
+    if (isSousAdmin) return false;
+    final r = role.toLowerCase();
+    return r.contains('super') ||
+        r.contains('direction') ||
+        r.contains('général') ||
+        r.contains('general') ||
+        r == 'admin' ||
+        r.contains('administrateur');
+  }
+
+  AdminUser copyWith({String? token}) {
+    return AdminUser(
+      id: id,
+      fullName: fullName,
+      email: email,
+      role: role,
+      site: site,
+      avatar: avatar,
+      permissions: permissions,
+      token: token ?? this.token,
+    );
+  }
+
   factory AdminUser.fromJson(Map<String, dynamic> json) {
     final rawRole = (json['role'] ?? '').toString();
     final email = (json['email'] ?? '').toString().toLowerCase();
-    final isSuper = rawRole.toLowerCase().contains('super') ||
-        email == 'services@admin.jbf' ||
-        email == 'direction@jbf-services.cd' ||
-        email == 'dankande22@gmail.com' ||
-        email == 'ingenieurkande@gmail.com';
+    final isSuper = rawRole.toLowerCase().contains('super');
 
     final roleTitle = isSuper
         ? 'Super Administrateur'
@@ -53,14 +82,14 @@ class AdminUser {
     }
 
     return AdminUser(
-      id: json['id']?.toString() ?? 'admin-1',
-      fullName: json['name'] ?? json['full_name'] ?? (isSuper ? 'Direction Générale JBF' : 'Sous-Administrateur JBF'),
-      email: json['email'] ?? 'services@admin.jbf',
+      id: json['id']?.toString() ?? '',
+      fullName: json['name'] ?? json['full_name'] ?? '',
+      email: json['email'] ?? '',
       role: roleTitle,
       site: json['site'] ?? 'Lubumbashi (Siège)',
       avatar: json['avatar'] ?? (isSuper ? 'DG' : 'SA'),
       permissions: isSuper ? ['*'] : perms,
-      token: json['token'] ?? 'token-admin',
+      token: json['token'] ?? '',
     );
   }
 
@@ -78,6 +107,7 @@ class AdminUser {
 
 class DevisItem {
   final String id;
+  final String clientId;
   final String nom;
   final String societe;
   final String telephone;
@@ -93,6 +123,7 @@ class DevisItem {
 
   DevisItem({
     required this.id,
+    this.clientId = '',
     required this.nom,
     required this.societe,
     required this.telephone,
@@ -127,6 +158,7 @@ class DevisItem {
 
     return DevisItem(
       id: json['id']?.toString() ?? UniqueKey().toString(),
+      clientId: (json['client_id'] ?? json['user_id'] ?? json['profil_id'] ?? '').toString().trim(),
       nom: json['nom'] ?? json['client_nom'] ?? json['nom_collaborateur'] ?? 'Client Partenaire',
       societe: json['societe'] ?? json['client_societe'] ?? json['nom_client'] ?? json['company'] ?? 'Société Partenaire',
       telephone: json['telephone'] ?? json['client_telephone'] ?? json['phone'] ?? '',

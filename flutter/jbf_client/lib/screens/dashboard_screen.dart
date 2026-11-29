@@ -72,7 +72,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       color: AppConfig.brandPink,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20.0),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 450 ? 16.0 : 20.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -240,9 +240,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onTap: () => widget.onNavigate(3),
                     ),
                     KpiCard(
-                      title: 'Qualité & Agrément',
-                      value: '100% ARSP',
-                      subtitle: 'Norme HACCP & ISO 45001',
+                      title: 'Avis & Satisfaction',
+                      value: '—',
+                      subtitle: 'Ouvrir la page pour consulter ou déposer un avis',
                       icon: Icons.workspace_premium_outlined,
                       color: const Color(0xFFD97706),
                       onTap: () => widget.onNavigate(4),
@@ -285,34 +285,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ],
                   ),
                   const SizedBox(height: 20),
-                  CircularPieChart(
-                    items: [
-                      PieChartItem(
-                        label: 'Sous-traitance Minière',
-                        value: activesMissions > 0 ? activesMissions.toDouble() : 4.0,
-                        color: AppConfig.brandPink,
+                  if (totalDevis + activesMissions <= 0)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'Aucune prestation ni chantier à répartir pour le moment.',
+                        style: TextStyle(color: Colors.grey),
                       ),
-                      PieChartItem(
-                        label: 'Catering HACCP & Base-Vie',
-                        value: totalDevis > 0 ? totalDevis.toDouble() : 3.0,
-                        color: Colors.orange.shade700,
-                      ),
-                      PieChartItem(
-                        label: 'BTP & Génie Civil',
-                        value: 2.0,
-                        color: Colors.blue.shade700,
-                      ),
-                      PieChartItem(
-                        label: 'Maintenance & Énergie',
-                        value: 2.0,
-                        color: Colors.teal.shade700,
-                      ),
-                    ],
-                    centerTitle: '${totalDevis + activesMissions > 0 ? totalDevis + activesMissions : 11}',
-                    centerSubtitle: 'PRESTATIONS',
-                    chartRadius: 65,
-                    strokeWidth: 20,
-                  ),
+                    )
+                  else
+                    CircularPieChart(
+                      items: [
+                        if (activesMissions > 0)
+                          PieChartItem(
+                            label: 'Chantiers en exécution',
+                            value: activesMissions.toDouble(),
+                            color: AppConfig.brandPink,
+                          ),
+                        if (totalDevis > 0)
+                          PieChartItem(
+                            label: 'Devis & commandes',
+                            value: totalDevis.toDouble(),
+                            color: Colors.orange.shade700,
+                          ),
+                      ],
+                      centerTitle: '${totalDevis + activesMissions}',
+                      centerSubtitle: 'PRESTATIONS',
+                      chartRadius: 65,
+                      strokeWidth: 20,
+                    ),
                 ],
               ),
             ),
@@ -572,7 +573,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Service Client direct JBF Services disponible 24/7 sur WhatsApp et par ligne directe.',
+                          'Service Client direct 24/7 — WhatsApp : +243 970 349 724',
                           style: TextStyle(fontSize: 12, color: Color(0xFF166534)),
                         ),
                       ],
@@ -585,7 +586,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     onPressed: _openWhatsApp,
                     icon: const Icon(Icons.send, size: 16),
-                    label: const Text('Contacter sur WhatsApp'),
+                    label: const Text('WhatsApp : +243 970 349 724'),
                   ),
                 ],
               ),

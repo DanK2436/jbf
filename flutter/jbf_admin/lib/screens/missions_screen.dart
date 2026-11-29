@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
 import '../models/admin_models.dart';
 import '../services/supabase_service.dart';
 import '../widgets/stat_badge.dart';
+import '../services/auth_service.dart';
 
 class MissionsScreen extends StatefulWidget {
   const MissionsScreen({super.key});
@@ -37,7 +39,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?role=eq.membre&select=*'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -108,7 +110,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       );
       _loadMissions();
@@ -137,7 +139,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Modifier la Mission'),
         content: SizedBox(
-          width: 520,
+          width: AppLayout.dialogWidth(ctx, 520),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -179,7 +181,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
                   Uri.parse(url),
                   headers: {
                     'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
                     'Content-Type': 'application/json',
                   },
                   body: jsonEncode({
@@ -319,25 +321,15 @@ class _MissionsScreenState extends State<MissionsScreen> {
               style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
               onPressed: () async {
                 if (fileNameCtrl.text.isEmpty) return;
-                try {
-                  final url = '${AppConfig.apiBaseUrl}/fichiers/jbf-pack';
-                  await http.post(
-                    Uri.parse(url),
-                    headers: {'Content-Type': 'application/json'},
-                    body: jsonEncode({
-                      'titre': fileNameCtrl.text.trim(),
-                      'typeOriginal': selectedExt,
-                      'contenu': fileContentCtrl.text.trim(),
-                      'missionCode': m.id,
-                    }),
-                  );
-                  Navigator.of(ctx).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Document chiffré au format .jbf et lié à la mission avec succès !'), backgroundColor: AppConfig.successGreen),
-                  );
-                } catch (_) {
-                  Navigator.of(ctx).pop();
-                }
+                // Pas d'équivalent Supabase pour l'encapsulation .jbf (l'ancien backend localhost:3001 n'est pas disponible hors machine de dev).
+                Navigator.of(ctx).pop();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text("Cette action n'est pas disponible : aucun service de fichiers .jbf n'est branché sur Supabase."),
+                    backgroundColor: AppConfig.dangerRed,
+                  ),
+                );
               },
               child: const Text('Encapsuler & Envoyer aux Membres'),
             ),
@@ -560,7 +552,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode({

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../utils/file_picker_helper.dart';
+import '../services/auth_service.dart';
 
 class MemberContactItem {
   final String id;
@@ -87,7 +88,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?role=neq.client&select=*'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -139,7 +140,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?$filter&order=created_at.asc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -190,7 +191,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
         },
         body: jsonEncode({
@@ -238,7 +239,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?id=eq.$msgId'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
             },
           );
         } catch (_) {}
@@ -285,7 +286,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?canal_type=eq.${Uri.encodeComponent(canal1)}'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
         if (canal2.isNotEmpty && canal2 != canal1) {
@@ -293,7 +294,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?canal_type=eq.${Uri.encodeComponent(canal2)}'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
             },
           );
         }
@@ -314,7 +315,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -361,7 +362,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
         },
         body: jsonEncode({
@@ -390,7 +391,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?id=eq.$msgId'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
       } catch (_) {}
@@ -419,7 +420,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?id=eq.$id'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
       } catch (_) {}
@@ -491,7 +492,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/actualites'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal',
         },
@@ -522,7 +523,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/blog_posts'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal',
         },
@@ -541,6 +542,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
           'type_media': _artMediaType,
           'auteur': 'Direction Générale JBF',
           'statut': 'publie',
+          'publie': true,
           'created_at': nowIso,
           'date_publication': nowIso,
         }),
@@ -554,7 +556,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/articles_blog'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal',
         },
@@ -604,7 +606,7 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
         },
         body: jsonEncode({

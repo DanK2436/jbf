@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../models/membre_models.dart';
 import '../services/supabase_service.dart';
+import '../services/auth_service.dart';
 import '../widgets/stat_badge.dart';
+import 'qr_pointage_scan_screen.dart';
 
 class TimesheetScreen extends StatefulWidget {
   const TimesheetScreen({super.key});
@@ -24,12 +26,26 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
 
   Future<void> _loadPointages() async {
     setState(() => _isLoading = true);
-    final list = await _supabase.fetchPointages();
+    final list = await _supabase.fetchPointages(matricule: AuthService.instance?.currentUser?.matricule);
     if (!mounted) return;
     setState(() {
       _pointages = list;
       _isLoading = false;
     });
+  }
+
+
+  Future<void> _scanAdminQr() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const QrPointageScanScreen()),
+    );
+    if (ok == true && mounted) {
+      await _loadPointages();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Présence enregistrée.')),
+      );
+    }
   }
 
   @override
@@ -68,6 +84,12 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
                     ],
                   ),
                 ),
+                ElevatedButton.icon(
+                  onPressed: _scanAdminQr,
+                  icon: const Icon(Icons.qr_code_scanner, size: 18),
+                  label: const Text('Scanner le QR admin'),
+                  style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
+                ),
                 IconButton(
                   icon: const Icon(Icons.refresh, color: AppConfig.brandPink),
                   tooltip: 'Actualiser',
@@ -97,7 +119,7 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
                         const SizedBox(height: 4),
                         Text('${totalNormales.toStringAsFixed(0)} h',
                             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppConfig.blackText)),
-                        const Text('Base 8h / jour ouvré', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
+                        const Text('Heures enregistrées uniquement', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
                       ],
                     ),
                   ),

@@ -37,13 +37,40 @@ function initClientAuth() {
   }
 }
 
+function isUsableClientToken(token) {
+  const t = String(token || '').trim();
+  return t.length > 0 && !t.startsWith('token-') && !t.startsWith('jbf-token-');
+}
+
 function getClientSession() {
   try {
     const raw = localStorage.getItem('JBF_CLIENT_SESSION') || localStorage.getItem('jbf_client_session');
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const session = JSON.parse(raw);
+    const id = String(session?.id || '');
+    const token = session?.access_token || session?.token;
+    if (!id || id.startsWith('cli-') || id.startsWith('usr-local') || !isUsableClientToken(token)) {
+      return null;
+    }
+    return session;
   } catch (e) {
     return null;
   }
+}
+
+function getClientAccessToken() {
+  const session = getClientSession();
+  return session ? (session.access_token || session.token || '') : '';
+}
+
+function getSupabaseRestHeaders(extra) {
+  const key = (window.JBF_CLIENT_CONFIG && window.JBF_CLIENT_CONFIG.SUPABASE_ANON_KEY) || '';
+  const token = getClientAccessToken() || key;
+  return Object.assign({
+    apikey: key,
+    Authorization: 'Bearer ' + token,
+    'Content-Type': 'application/json'
+  }, extra || {});
 }
 
 function setClientSession(data) {
@@ -235,6 +262,9 @@ function openWhatsAppDirect(customMsg = '') {
 window.clientCore = {
   getClientSession,
   setClientSession,
+  getClientAccessToken,
+  getSupabaseRestHeaders,
+  isUsableClientToken,
   logoutClient,
   openModal,
   closeModal,

@@ -5,6 +5,7 @@ import '../config/app_config.dart';
 import '../models/membre_models.dart';
 import '../services/supabase_service.dart';
 import '../widgets/stat_badge.dart';
+import '../services/auth_service.dart';
 
 class MissionsScreen extends StatefulWidget {
   final MembreUser? user;
@@ -138,7 +139,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
                     Uri.parse('${AppConfig.supabaseUrl}/rest/v1/missions?id=eq.${m.id}'),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                       'Content-Type': 'application/json',
                     },
                     body: jsonEncode({

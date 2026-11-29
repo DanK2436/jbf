@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
+import '../services/auth_service.dart';
 
 String _generateUuidV4() {
   final random = Random.secure();
@@ -47,24 +49,40 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
     super.dispose();
   }
 
+  bool _looksLikeExistingAccount(String detail) {
+    final lower = detail.toLowerCase();
+    return lower.contains('already') || lower.contains('registered') || lower.contains('exists') || lower.contains('déjà');
+  }
+
+  Future<bool> _emailAlreadyUsed(String email) async {
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.${Uri.encodeComponent(email)}&select=id'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': AuthService.restHeaders()['Authorization']!,
+        },
+      ).timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200) return false;
+      final list = jsonDecode(res.body);
+      return list is List && list.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _loadUsers() async {
     setState(() => _isLoading = true);
     try {
       final supabaseDirectUrl = '${AppConfig.supabaseUrl}/rest/v1/profiles?select=*&order=created_at.desc';
-      final apiUrl = '${AppConfig.apiBaseUrl}/admin/users';
-
       http.Response res;
-      try {
-        res = await http.get(
-          Uri.parse(supabaseDirectUrl),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          },
-        ).timeout(const Duration(seconds: 6));
-      } catch (_) {
-        res = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 3));
-      }
+      res = await http.get(
+        Uri.parse(supabaseDirectUrl),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': AuthService.restHeaders()['Authorization']!,
+        },
+      ).timeout(const Duration(seconds: 6));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -161,15 +179,32 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
     if (confirm != true) return;
 
     try {
-      // Appel API V2 ou PATCH Supabase direct
-      final url = '${AppConfig.apiBaseUrl}/admin/users/$userId/desactiver';
-      await http.put(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'desactiver': targetDisable}),
-      ).timeout(const Duration(seconds: 4));
+      final res = await http.patch(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?id=eq.${Uri.encodeComponent(userId)}'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': AuthService.restHeaders()['Authorization']!,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal',
+        },
+        body: jsonEncode({
+          'is_disabled': targetDisable,
+          'statut_compte': targetDisable ? 'desactive' : 'actif',
+          'statut': targetDisable ? 'desactive' : 'actif',
+        }),
+      ).timeout(const Duration(seconds: 8));
 
-      // Mise à jour locale immédiate
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('La mise à jour du compte a échoué (HTTP ${res.statusCode}).'),
+            backgroundColor: AppConfig.dangerRed,
+          ),
+        );
+        return;
+      }
+
       setState(() {
         user['is_disabled'] = targetDisable;
         user['statut_compte'] = targetDisable ? 'desactive' : 'actif';
@@ -193,7 +228,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
           Uri.parse(sbUrl),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
             'Content-Type': 'application/json',
           },
           body: jsonEncode({
@@ -251,16 +286,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
     final userEmail = (user['email'] ?? '').toString().trim().toLowerCase();
     bool deleted = false;
 
-    // 1. Essai backend Node.js
-    try {
-      final url = '${AppConfig.apiBaseUrl}/admin/users/$userId';
-      final res = await http.delete(Uri.parse(url)).timeout(const Duration(seconds: 3));
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        deleted = true;
-      }
-    } catch (_) {}
-
-    // 2. Suppression directe Supabase (profiles, admin_accounts, rh_collaborateurs)
+    // Suppression via Supabase REST (pas d'API localhost).
     try {
       if (userEmail.isNotEmpty) {
         try {
@@ -268,7 +294,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=eq.$userEmail'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
             },
           );
         } catch (_) {}
@@ -279,7 +305,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
         Uri.parse(sbUrl),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       );
       if (sbRes.statusCode >= 200 && sbRes.statusCode < 300) {
@@ -292,7 +318,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.$userEmail'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
         deleted = true;
@@ -318,7 +344,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
     final role = roleRaw.toUpperCase();
     final isClient = roleRaw.contains('client');
     final isMembre = roleRaw.contains('membre');
-    final isSousAdmin = roleRaw.contains('admin') || roleRaw.contains('sous_admin');
+    final isSousAdmin = roleRaw.contains('sous');
     final email = (u['email'] ?? 'Non renseigné').toString();
     final phone = (u['phone'] ?? u['telephone'] ?? 'Non renseigné').toString();
     final matricule = (u['matricule'] ?? (isMembre ? 'JBF-M-NON-DEFINI' : 'N/A')).toString();
@@ -338,10 +364,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
       } catch (_) {}
     }
 
-    final password = u['password']?.toString() ??
-        permsMap['password']?.toString() ??
-        u['password_hash']?.toString() ??
-        'Services+243JBF';
+    final password = '';
 
     List<String> permissionsList = [];
     if (u['permissions'] is List) {
@@ -423,7 +446,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
             ],
           ),
           content: SizedBox(
-            width: 520,
+            width: AppLayout.dialogWidth(context, 520),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -646,7 +669,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
   void _showEditUserDialog(Map<String, dynamic> u) {
     final roleRaw = (u['role'] ?? 'membre').toString().toLowerCase();
     final isClient = roleRaw.contains('client');
-    final isSousAdmin = roleRaw.contains('admin') || roleRaw.contains('sous_admin');
+    final isSousAdmin = roleRaw.contains('sous');
 
     if (isClient) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -671,10 +694,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
       } catch (_) {}
     }
 
-    final currentPass = u['password']?.toString() ??
-        permsMap['password']?.toString() ??
-        u['password_hash']?.toString() ??
-        'Services+243JBF';
+    final currentPass = '';
 
     final passCtrl = TextEditingController(text: currentPass);
 
@@ -918,7 +938,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                   'email': cleanEmail,
                   'phone': cleanPhone,
                   'telephone': cleanPhone,
-                  'password': cleanPass,
                   'poste': cleanPoste,
                   'fonction': cleanPoste,
                   'section_nom': selectedSection,
@@ -928,7 +947,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                   'statut_compte': isAccountActive ? 'actif' : 'desactive',
                   'statut': isAccountActive ? 'actif' : 'desactive',
                   'permissions_detaillees': {
-                    'password': cleanPass,
                     'role_service': cleanPoste,
                     'service_assigne': selectedSection,
                     'permissions': perms.toList(),
@@ -946,7 +964,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     Uri.parse(targetUrl),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                       'Content-Type': 'application/json',
                     },
                     body: jsonEncode(updateProfile),
@@ -960,14 +978,13 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=eq.$cleanEmail'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode({
                         'full_name': cleanName,
                         'email': cleanEmail,
                         'phone': cleanPhone,
-                        'password': cleanPass,
                         'permissions': perms.toList(),
                         'is_active': isAccountActive,
                         'updated_at': DateTime.now().toIso8601String(),
@@ -983,7 +1000,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/rh_collaborateurs?matricule=eq.$cleanMatricule'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode({
@@ -1196,8 +1213,23 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                 final poste = selectedRole == 'membre' ? selectedServiceRole : posteCtrl.text.trim();
                 final section = selectedRole == 'membre' ? selectedAssignedService : 'Général';
 
-                // 1. Inscription Supabase Auth avec récupération d'UUID réel
-                String userId = _generateUuidV4();
+                
+                if (await _emailAlreadyUsed(cleanEmail)) {
+                  if (mounted) {
+                    setState(() => _isLoading = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Un compte existe déjà avec cette adresse.'),
+                        backgroundColor: AppConfig.dangerRed,
+                      ),
+                    );
+                  }
+                  return;
+                }
+
+// 1. Inscription Supabase Auth obligatoire (pas de profil orphelin si Auth échoue)
+                String? userId;
+                String? authError;
                 try {
                   final authRes = await http.post(
                     Uri.parse('${AppConfig.supabaseUrl}/auth/v1/signup'),
@@ -1215,16 +1247,40 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                         'phone': phone,
                       }
                     }),
-                  ).timeout(const Duration(seconds: 5));
+                  ).timeout(const Duration(seconds: 8));
 
                   if (authRes.statusCode == 200 || authRes.statusCode == 201) {
                     final authJson = jsonDecode(authRes.body);
                     final returnedId = authJson['user']?['id'] ?? authJson['id'];
                     if (returnedId != null && returnedId.toString().isNotEmpty) {
                       userId = returnedId.toString();
+                    } else {
+                      authError = 'Supabase Auth n\'a pas renvoyé d\'identifiant utilisateur.';
                     }
+                  } else {
+                    String detail = 'HTTP ${authRes.statusCode}';
+                    try {
+                      final err = jsonDecode(authRes.body);
+                      detail = (err['error_description'] ?? err['msg'] ?? err['message'] ?? err['error'] ?? detail).toString();
+                    } catch (_) {}
+                    authError = _looksLikeExistingAccount(detail) ? 'Un compte existe déjà avec cette adresse.' : detail;
                   }
-                } catch (_) {}
+                } catch (_) {
+                  authError = 'Impossible de joindre Supabase Auth pour créer le compte.';
+                }
+
+                if (userId == null) {
+                  if (mounted) {
+                    setState(() => _isLoading = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(authError ?? 'La création du compte Auth a échoué. Aucun profil n\'a été enregistré.'),
+                        backgroundColor: AppConfig.dangerRed,
+                      ),
+                    );
+                  }
+                  return;
+                }
 
                 // 2. Vérifier si le profil existe déjà
                 String? existingId;
@@ -1233,7 +1289,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.$cleanEmail&select=id'),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                     },
                   ).timeout(const Duration(seconds: 4));
                   if (checkRes.statusCode == 200) {
@@ -1251,7 +1307,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                   'id': effectiveId,
                   'user_id': effectiveId,
                   'email': cleanEmail,
-                  'password': cleanPass,
                   'full_name': cleanName,
                   'nom_complet': cleanName,
                   'nom': cleanName.split(' ').first,
@@ -1270,7 +1325,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                   'is_disabled': false,
                   'is_verified': true,
                   'permissions_detaillees': {
-                    'password': cleanPass,
                     'role_service': selectedServiceRole,
                     'service_assigne': selectedAssignedService,
                     'company': company,
@@ -1287,7 +1341,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?id=eq.$existingId'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                         'Prefer': 'return=minimal',
                       },
@@ -1299,7 +1353,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                         'Prefer': 'resolution=merge-duplicates,return=minimal',
                       },
@@ -1315,7 +1369,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/rh_collaborateurs'),
                         headers: {
                           'apikey': AppConfig.supabaseAnonKey,
-                          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                          'Authorization': AuthService.restHeaders()['Authorization']!,
                           'Content-Type': 'application/json',
                           'Prefer': 'resolution=merge-duplicates,return=minimal',
                         },
@@ -1338,7 +1392,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts'),
                         headers: {
                           'apikey': AppConfig.supabaseAnonKey,
-                          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                          'Authorization': AuthService.restHeaders()['Authorization']!,
                           'Content-Type': 'application/json',
                           'Prefer': 'resolution=merge-duplicates,return=minimal',
                         },
@@ -1349,7 +1403,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                           'phone': phone,
                           'role': 'sous_admin',
                           'permissions': ['*'],
-                          'password': cleanPass,
                           'is_active': true,
                           'created_at': DateTime.now().toIso8601String(),
                           'updated_at': DateTime.now().toIso8601String(),
@@ -1582,8 +1635,23 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                 final phone = phoneCtrl.text.trim();
                 final permsList = perms.toList();
 
-                // 0. Supabase Auth signup avec récupération d'UUID réel
-                String userId = _generateUuidV4();
+                
+                if (await _emailAlreadyUsed(cleanEmail)) {
+                  if (mounted) {
+                    setState(() => _isLoading = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Un compte existe déjà avec cette adresse.'),
+                        backgroundColor: AppConfig.dangerRed,
+                      ),
+                    );
+                  }
+                  return;
+                }
+
+// 0. Supabase Auth signup obligatoire
+                String? userId;
+                String? authError;
                 try {
                   final authRes = await http.post(
                     Uri.parse('${AppConfig.supabaseUrl}/auth/v1/signup'),
@@ -1596,16 +1664,40 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                       'password': cleanPass,
                       'data': {'full_name': cleanName, 'role': 'sous_admin'}
                     }),
-                  ).timeout(const Duration(seconds: 5));
+                  ).timeout(const Duration(seconds: 8));
 
                   if (authRes.statusCode == 200 || authRes.statusCode == 201) {
                     final authJson = jsonDecode(authRes.body);
                     final returnedId = authJson['user']?['id'] ?? authJson['id'];
                     if (returnedId != null && returnedId.toString().isNotEmpty) {
                       userId = returnedId.toString();
+                    } else {
+                      authError = 'Supabase Auth n\'a pas renvoyé d\'identifiant utilisateur.';
                     }
+                  } else {
+                    String detail = 'HTTP ${authRes.statusCode}';
+                    try {
+                      final err = jsonDecode(authRes.body);
+                      detail = (err['error_description'] ?? err['msg'] ?? err['message'] ?? err['error'] ?? detail).toString();
+                    } catch (_) {}
+                    authError = _looksLikeExistingAccount(detail) ? 'Un compte existe déjà avec cette adresse.' : detail;
                   }
-                } catch (_) {}
+                } catch (_) {
+                  authError = 'Impossible de joindre Supabase Auth pour créer le compte.';
+                }
+
+                if (userId == null) {
+                  if (mounted) {
+                    setState(() => _isLoading = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(authError ?? 'La création du compte Auth a échoué. Aucun profil sous-admin n\'a été enregistré.'),
+                        backgroundColor: AppConfig.dangerRed,
+                      ),
+                    );
+                  }
+                  return;
+                }
 
                 // Vérifier si existant
                 String? existingId;
@@ -1614,7 +1706,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.$cleanEmail&select=id'),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                     },
                   );
                   if (profCheck.statusCode == 200) {
@@ -1633,7 +1725,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts'),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                       'Content-Type': 'application/json',
                       'Prefer': 'resolution=merge-duplicates,return=minimal',
                     },
@@ -1644,7 +1736,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                       'phone': phone,
                       'role': 'sous_admin',
                       'permissions': permsList,
-                      'password': cleanPass,
                       'is_active': true,
                       'created_at': DateTime.now().toIso8601String(),
                       'updated_at': DateTime.now().toIso8601String(),
@@ -1653,6 +1744,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                 } catch (_) {}
 
                 // 2. Sauvegarde dans profiles pour authentification et annuaire
+                bool profileSaved = false;
                 try {
                   final profData = {
                     'id': effectiveId,
@@ -1674,21 +1766,20 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     'is_verified': true,
                     'statut_compte': 'actif',
                     'statut': 'actif',
-                    'password': cleanPass,
                     'permissions_detaillees': {
-                      'password': cleanPass,
                       'permissions': permsList,
                       'all': false,
                     },
                     'updated_at': DateTime.now().toIso8601String(),
                   };
 
+                  late http.Response profRes;
                   if (existingId != null) {
-                    await http.patch(
+                    profRes = await http.patch(
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?id=eq.$existingId'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                         'Prefer': 'return=minimal',
                       },
@@ -1696,25 +1787,28 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     );
                   } else {
                     profData['created_at'] = DateTime.now().toIso8601String();
-                    await http.post(
+                    profRes = await http.post(
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                         'Prefer': 'resolution=merge-duplicates,return=minimal',
                       },
                       body: jsonEncode(profData),
                     );
                   }
+                  profileSaved = profRes.statusCode >= 200 && profRes.statusCode < 300;
                 } catch (_) {}
 
                 await _loadUsers();
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Compte Sous-Administrateur créé et permissions configurées avec succès !'),
-                      backgroundColor: AppConfig.successGreen,
+                    SnackBar(
+                      content: Text(profileSaved
+                          ? 'Compte Sous-Administrateur créé et permissions configurées avec succès !'
+                          : 'Le compte Auth a été créé, mais l\'enregistrement du profil a échoué. Le sous-admin ne pourra pas se connecter tant que le profil n\'est pas enregistré.'),
+                      backgroundColor: profileSaved ? AppConfig.successGreen : AppConfig.dangerRed,
                     ),
                   );
                 }
@@ -1803,7 +1897,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> with Sing
                     Tab(text: 'Tous les Comptes (${_users.length})'),
                     Tab(text: 'Clients (${_users.where((u) => (u['role'] ?? '') == 'client').length})'),
                     Tab(text: 'Membres (${_users.where((u) => (u['role'] ?? '') == 'membre').length})'),
-                    Tab(text: 'Sous-Admins (${_users.where((u) => (u['role'] ?? '').toString().contains('admin')).length})'),
+                    Tab(text: 'Sous-Admins (${_users.where((u) => (u['role'] ?? '').toString().toLowerCase().contains('sous')).length})'),
                   ],
                 ),
                 const SizedBox(height: 14),

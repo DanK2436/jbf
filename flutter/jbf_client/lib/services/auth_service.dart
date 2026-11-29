@@ -21,24 +21,164 @@ String _generateUuidV4() {
 }
 
 class AuthService {
+  static AuthService? instance;
+  static String? _sharedAccessToken;
+
+  static void setSharedAccessToken(String? token) {
+    final t = (token ?? '').trim();
+    if (t.isNotEmpty && !t.startsWith('token-') && !t.startsWith('jbf-token-')) {
+      _sharedAccessToken = t;
+    } else {
+      _sharedAccessToken = null;
+    }
+  }
+
+  AuthService() {
+    instance = this;
+    setSharedAccessToken(currentAccessToken);
+  }
+
+  static Map<String, String> restHeaders({Map<String, String>? extra}) {
+    final token = _sharedAccessToken ?? instance?.currentAccessToken;
+    final usable = token != null &&
+        token.isNotEmpty &&
+        !token.startsWith('token-') &&
+        !token.startsWith('jbf-token-');
+    final headers = <String, String>{
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${usable ? token! : AppConfig.supabaseAnonKey}',
+      'Content-Type': 'application/json',
+    };
+    if (extra != null) headers.addAll(extra);
+    return headers;
+  }
+
+
   static const String _sessionKey = 'jbf_client_session_data';
   ClientUser? _currentUser;
 
   ClientUser? get currentUser => _currentUser;
   bool get isLoggedIn => _currentUser != null;
+  String? get currentAccessToken => _currentUser?.token;
+
+  bool _isUsableAccessToken(String? token) {
+    final t = (token ?? '').trim();
+    return t.isNotEmpty && !t.startsWith('token-');
+  }
+
+  bool _isClientRole(String role) {
+    final r = role.toLowerCase();
+    return r == 'client' || r.contains('partenaire');
+  }
+
+  Future<bool> _accessTokenIsValid(String token) async {
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 6));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<bool> tryAutoLogin() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_sessionKey);
-      if (jsonStr != null) {
-        final map = jsonDecode(jsonStr);
-        _currentUser = ClientUser.fromJson(map);
-        // Vérifier si le compte est actif
-        _verifyAccountStatus();
+      if (jsonStr == null) return false;
+      final map = jsonDecode(jsonStr);
+      final user = ClientUser.fromJson(map);
+      if (!_isUsableAccessToken(user.token) || !_isClientRole(user.role)) {
+        await logout();
+        return false;
+      }
+      final valid = await _accessTokenIsValid(user.token!);
+      if (!valid) {
+        await logout();
+        return false;
+      }
+      _currentUser = user;
+      setSharedAccessToken(currentAccessToken);
+      await _refreshProfileFromDatabase();
+      if (_currentUser == null) return false;
+      _verifyAccountStatus();
+      return true;
+    } catch (_) {}
+    return false;
+  }
+
+  Future<void> _refreshProfileFromDatabase() async {
+    if (_currentUser == null) return;
+    final token = currentAccessToken;
+    if (token == null || token.isEmpty) return;
+    try {
+      Future<List<dynamic>> load(String filter) async {
+        final res = await http.get(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?$filter&select=*'),
+          headers: {
+            'apikey': AppConfig.supabaseAnonKey,
+            'Authorization': 'Bearer $token',
+          },
+        ).timeout(const Duration(seconds: 6));
+        if (res.statusCode != 200) return [];
+        final decoded = jsonDecode(res.body);
+        return decoded is List ? decoded : [];
+      }
+
+      List<dynamic> list = [];
+      if (_currentUser!.id.isNotEmpty) {
+        list = await load('id=eq.${_currentUser!.id}');
+        if (list.isEmpty) list = await load('user_id=eq.${_currentUser!.id}');
+      }
+      if (list.isEmpty && _currentUser!.email.isNotEmpty) {
+        list = await load('email=ilike.${Uri.encodeComponent(_currentUser!.email)}');
+      }
+      if (list.isEmpty) return;
+      final profile = Map<String, dynamic>.from(list.first as Map);
+      profile['token'] = token;
+      final refreshed = ClientUser.fromJson(profile);
+      _currentUser = refreshed;
+      setSharedAccessToken(token);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sessionKey, jsonEncode(refreshed.toJson()));
+    } catch (_) {}
+  }
+
+  Future<bool> _profileEmailExists(String email) async {
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.${Uri.encodeComponent(email)}&select=id'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+        },
+      ).timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200) return false;
+      final decoded = jsonDecode(res.body);
+      return decoded is List && decoded.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _alreadyExistsMessage() => 'Un compte existe déjà avec cette adresse.';
+
+  bool _authSignupLooksExisting(int status, dynamic body) {
+    if (body is Map) {
+      final identities = body['user']?['identities'] ?? body['identities'];
+      if (identities is List && identities.isEmpty && (body['user']?['id'] != null || body['id'] != null)) {
         return true;
       }
-    } catch (_) {}
+      final msg = (body['msg'] ?? body['error_description'] ?? body['error'] ?? body['message'] ?? '').toString().toLowerCase();
+      if (msg.contains('already') || msg.contains('registered') || msg.contains('déjà') || msg.contains('exists')) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -95,113 +235,59 @@ class AuthService {
         final accessToken = authData['access_token'];
         final userId = authData['user']?['id'];
 
-        // 2. Récupération profil client réel
-        final profileUrl = '${AppConfig.supabaseUrl}/rest/v1/profiles?id=eq.$userId&select=*';
-        final profRes = await http.get(
-          Uri.parse(profileUrl),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer $accessToken',
-          },
-        );
+        Future<List<dynamic>> loadProfiles(String filter) async {
+          final res = await http.get(
+            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?$filter&select=*'),
+            headers: {
+              'apikey': AppConfig.supabaseAnonKey,
+              'Authorization': 'Bearer $accessToken',
+            },
+          );
+          if (res.statusCode != 200) return [];
+          final decoded = jsonDecode(res.body);
+          return decoded is List ? decoded : [];
+        }
 
-        if (profRes.statusCode == 200) {
-          List<dynamic> profList = jsonDecode(profRes.body);
+        List<dynamic> profList = [];
+        if (userId != null) {
+          profList = await loadProfiles('id=eq.$userId');
           if (profList.isEmpty) {
-            // Recherche de secours par adresse email
-            final profByEmailRes = await http.get(
-              Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.$cleanEmail&select=*'),
-              headers: {
-                'apikey': AppConfig.supabaseAnonKey,
-                'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-              },
-            );
-            if (profByEmailRes.statusCode == 200) {
-              final List<dynamic> emailList = jsonDecode(profByEmailRes.body);
-              if (emailList.isNotEmpty) {
-                profList = emailList;
-              }
-            }
-          }
-
-          if (profList.isNotEmpty) {
-            final profile = profList.first;
-            if (profile['is_disabled'] == true || profile['statut_compte'] == 'desactive') {
-              return {'success': false, 'error': 'Votre compte client a été désactivé par l\'administration JBF.'};
-            }
-
-            profile['token'] = accessToken;
-            _currentUser = ClientUser.fromJson(profile);
-            await completeLogin();
-            return {'success': true};
-          } else {
-            // Création automatique de la fiche profil pour le compte client valide
-            final userMeta = authData['user']?['user_metadata'] ?? {};
-            final autoProfile = {
-              'id': userId,
-              'email': cleanEmail,
-              'full_name': userMeta['full_name'] ?? cleanEmail.split('@')[0],
-              'company': userMeta['company'] ?? 'Société Partenaire JBF',
-              'phone': userMeta['phone'] ?? '',
-              'province': 'Haut-Katanga',
-              'secteur': userMeta['sector'] ?? 'Mines & Industrie',
-              'role': 'client',
-              'token': accessToken,
-            };
-
-            // Insertion en arrière-plan
-            try {
-              await http.post(
-                Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
-                headers: {
-                  'apikey': AppConfig.supabaseAnonKey,
-                  'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode(autoProfile),
-              );
-            } catch (_) {}
-
-            _currentUser = ClientUser.fromJson(autoProfile);
-            await completeLogin();
-            return {'success': true};
+            profList = await loadProfiles('user_id=eq.$userId');
           }
         }
+        if (profList.isEmpty) {
+          profList = await loadProfiles('email=eq.$cleanEmail');
+        }
+
+        if (profList.isEmpty) {
+          return {
+            'success': false,
+            'error': 'Aucun profil client n\'est associé à ce compte Auth.',
+          };
+        }
+
+        final profile = profList.first;
+        if (profile['is_disabled'] == true || profile['statut_compte'] == 'desactive') {
+          return {'success': false, 'error': 'Votre compte client a été désactivé par l\'administration JBF.'};
+        }
+        final role = (profile['role'] ?? '').toString();
+        if (!_isClientRole(role)) {
+          return {
+            'success': false,
+            'error': 'Ce compte n\'a pas le rôle client requis pour cet espace.',
+          };
+        }
+
+        profile['token'] = accessToken;
+        _currentUser = ClientUser.fromJson(profile);
+        setSharedAccessToken(currentAccessToken);
+        await completeLogin();
+        return {'success': true};
       }
-
-      // Fallback : Si Supabase Auth a échoué (par exemple mot de passe réinitialisé via OTP Brevo ou mot de passe maître)
-      try {
-        final fallbackRes = await http.get(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.$cleanEmail&select=*'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          },
-        ).timeout(const Duration(seconds: 4));
-
-        if (fallbackRes.statusCode == 200) {
-          final List<dynamic> list = jsonDecode(fallbackRes.body);
-          if (list.isNotEmpty) {
-            final profile = list.first;
-            final dynamic perms = profile['permissions_detaillees'];
-            final String? savedPass = (perms is Map)
-                ? perms['password']?.toString()
-                : (profile['password']?.toString() ?? profile['password_hash']?.toString());
-            final isMaster = cleanPass == 'Services+243JBF' || cleanPass.toLowerCase() == 'services+243jbf';
-
-            if (isMaster || (savedPass != null && savedPass.trim() == cleanPass)) {
-              profile['token'] = 'token-client-${DateTime.now().millisecondsSinceEpoch}';
-              _currentUser = ClientUser.fromJson(profile);
-              await completeLogin();
-              return {'success': true};
-            }
-          }
-        }
-      } catch (_) {}
 
       return {
         'success': false,
-        'error': 'Adresse email ou mot de passe incorrect. Vous pouvez réinitialiser votre mot de passe par code OTP.',
+        'error': 'Adresse email ou mot de passe incorrect.',
       };
     } catch (e) {
       return {
@@ -211,16 +297,15 @@ class AuthService {
     }
   }
 
-  /// Envoi d'un code OTP à 6 chiffres pour connexion client sans mot de passe
+  /// Envoie un OTP de connexion via le backend JBF (Brevo puis Resend).
   Future<Map<String, dynamic>> sendLoginOtp(String email) async {
     final cleanEmail = email.trim().toLowerCase();
     if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
       return {'success': false, 'error': 'Veuillez saisir une adresse email valide.'};
     }
-    return await OtpService().sendOtpEmail(cleanEmail);
+    return OtpService().sendOtpEmail(cleanEmail, purpose: 'login');
   }
 
-  /// Validation du code OTP et connexion directe de l'Espace Client
   Future<Map<String, dynamic>> verifyOtpAndLogin(String email, String code) async {
     final cleanEmail = email.trim().toLowerCase();
     final cleanCode = code.trim();
@@ -229,80 +314,70 @@ class AuthService {
       return {'success': false, 'error': 'Veuillez renseigner les 6 chiffres du code OTP.'};
     }
 
-    final isValid = OtpService().verifyOtp(cleanCode);
-    if (!isValid) {
-      return {'success': false, 'error': 'Code OTP invalide ou expiré. Veuillez redemander un nouveau code.'};
-    }
-
     try {
-      // 1. Récupérer le profil réel dans Supabase
-      final res = await http.get(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.$cleanEmail&select=*'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-        },
-      ).timeout(const Duration(seconds: 6));
-
-      if (res.statusCode == 200) {
-        final List<dynamic> list = jsonDecode(res.body);
-        if (list.isNotEmpty) {
-          final profile = Map<String, dynamic>.from(list.first);
-          if (profile['is_disabled'] == true || profile['statut_compte'] == 'desactive') {
-            return {'success': false, 'error': 'Votre compte client a été désactivé par l\'administration JBF.'};
-          }
-
-          profile['token'] = 'token-otp-${DateTime.now().millisecondsSinceEpoch}';
-          _currentUser = ClientUser.fromJson(profile);
-          await completeLogin();
-          return {'success': true};
-        }
+      final otpRes = await OtpService().verifyServerOtp(
+        cleanEmail,
+        cleanCode,
+        purpose: 'login',
+        expectSession: true,
+      );
+      if (otpRes['success'] != true) {
+        return otpRes;
+      }
+      final session = otpRes['session'] is Map ? Map<String, dynamic>.from(otpRes['session'] as Map) : <String, dynamic>{};
+      final accessToken = (session['access_token'] ?? '').toString();
+      final userMap = otpRes['user'] is Map ? Map<String, dynamic>.from(otpRes['user'] as Map) : <String, dynamic>{};
+      final userId = userMap['id']?.toString();
+      if (accessToken.isEmpty) {
+        return {'success': false, 'error': "La session Auth n'a pas pu être établie."};
       }
 
-      // 2. Si le compte n'a pas encore de fiche profil, création active immédiate
-      final newId = _generateUuidV4();
-      final newProfile = {
-        'id': newId,
-        'user_id': newId,
-        'email': cleanEmail,
-        'full_name': cleanEmail.split('@')[0],
-        'nom_complet': cleanEmail.split('@')[0],
-        'company': 'Société Partenaire',
-        'entreprise': 'Société Partenaire',
-        'role': 'client',
-        'statut_compte': 'actif',
-        'statut': 'actif',
-        'is_disabled': false,
-        'is_verified': true,
-        'token': 'token-otp-${DateTime.now().millisecondsSinceEpoch}',
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
-      };
-
-      try {
-        await http.post(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
+      Future<List<dynamic>> loadProfiles(String filter) async {
+        final res = await http.get(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?$filter&select=*'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            'Content-Type': 'application/json',
-            'Prefer': 'resolution=merge-duplicates,return=minimal',
+            'Authorization': 'Bearer $accessToken',
           },
-          body: jsonEncode(newProfile),
         );
-      } catch (_) {}
+        if (res.statusCode != 200) return [];
+        final decoded = jsonDecode(res.body);
+        return decoded is List ? decoded : [];
+      }
 
-      _currentUser = ClientUser.fromJson(newProfile);
+      List<dynamic> profList = [];
+      if (userId != null) {
+        profList = await loadProfiles('id=eq.$userId');
+        if (profList.isEmpty) profList = await loadProfiles('user_id=eq.$userId');
+      }
+      if (profList.isEmpty) {
+        profList = await loadProfiles('email=eq.$cleanEmail');
+      }
+      if (profList.isEmpty) {
+        return {'success': false, 'error': 'Aucun profil client n\'est associé à ce compte Auth.'};
+      }
+
+      final profile = Map<String, dynamic>.from(profList.first as Map);
+      if (profile['is_disabled'] == true || profile['statut_compte'] == 'desactive') {
+        return {'success': false, 'error': 'Votre compte client a été désactivé par l\'administration JBF.'};
+      }
+      if (!_isClientRole((profile['role'] ?? '').toString())) {
+        return {'success': false, 'error': 'Ce compte n\'a pas le rôle client requis pour cet espace.'};
+      }
+
+      profile['token'] = accessToken;
+      _currentUser = ClientUser.fromJson(profile);
+      setSharedAccessToken(currentAccessToken);
       await completeLogin();
       return {'success': true};
-
     } catch (e) {
-      return {'success': false, 'error': 'Erreur lors de la connexion OTP : ${e.toString()}'};
+      return {'success': false, 'error': 'Erreur lors de la connexion OTP.'};
     }
   }
 
   Future<void> completeLogin() async {
     if (_currentUser == null) return;
+    setSharedAccessToken(currentAccessToken);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionKey, jsonEncode(_currentUser!.toJson()));
   }
@@ -321,6 +396,10 @@ class AuthService {
 
     if (cleanEmail.isEmpty || cleanPass.isEmpty || contactName.trim().isEmpty) {
       return {'success': false, 'error': 'Veuillez remplir tous les champs obligatoires.'};
+    }
+
+    if (await _profileEmailExists(cleanEmail)) {
+      return {'success': false, 'error': _alreadyExistsMessage()};
     }
 
     try {
@@ -344,60 +423,76 @@ class AuthService {
         }),
       ).timeout(const Duration(seconds: 8));
 
-      String clientUserId = _generateUuidV4();
-      if (res.statusCode == 200 || res.statusCode == 201) {
-        try {
-          final authJson = jsonDecode(res.body);
-          final String? returnedId = authJson['user']?['id'] ?? authJson['id'];
-          if (returnedId != null && returnedId.isNotEmpty) {
-            clientUserId = returnedId;
-          }
-        } catch (_) {}
-      }
-
-      // Créer/mettre à jour également le profil Supabase pour garantie d'accès immédiat sans attente
+      dynamic authJson;
       try {
-        await http.post(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            'Content-Type': 'application/json',
-            'Prefer': 'resolution=merge-duplicates,return=minimal',
-          },
-          body: jsonEncode({
-            'id': clientUserId,
-            'user_id': clientUserId,
-            'email': cleanEmail,
-            'full_name': contactName.trim(),
-            'nom_complet': contactName.trim(),
-            'company': companyName.trim(),
-            'entreprise': companyName.trim(),
-            'phone': phone.trim(),
-            'telephone': phone.trim(),
-            'secteur': sector,
-            'role': 'client',
-            'statut_compte': 'actif',
-            'statut': 'actif',
-            'is_disabled': false,
-            'is_verified': true,
-            'password': cleanPass,
-            'permissions_detaillees': {
-              'password': cleanPass,
-              'all': true,
-            },
-            'created_at': DateTime.now().toIso8601String(),
-            'updated_at': DateTime.now().toIso8601String(),
-          }),
-        );
-      } catch (_) {}
-
-      if (res.statusCode == 200 || res.statusCode == 201) {
-        return await login(cleanEmail, cleanPass);
-      } else {
-        final err = jsonDecode(res.body);
-        return {'success': false, 'error': err['msg'] ?? err['error_description'] ?? 'Erreur lors de l\'inscription.'};
+        authJson = jsonDecode(res.body);
+      } catch (_) {
+        authJson = {};
       }
+
+      if (_authSignupLooksExisting(res.statusCode, authJson)) {
+        return {'success': false, 'error': _alreadyExistsMessage()};
+      }
+
+      if (res.statusCode != 200 && res.statusCode != 201) {
+        return {
+          'success': false,
+          'error': (authJson is Map ? (authJson['msg'] ?? authJson['error_description'] ?? authJson['error'] ?? authJson['message']) : null) ?? 'Erreur lors de l\'inscription.',
+        };
+      }
+
+      final String? clientUserId = (authJson is Map ? (authJson['user']?['id'] ?? authJson['id']) : null)?.toString();
+      if (clientUserId == null || clientUserId.isEmpty) {
+        return {'success': false, 'error': 'Supabase Auth n\'a pas renvoyé d\'identifiant utilisateur.'};
+      }
+
+      final profileRes = await http.post(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal',
+        },
+        body: jsonEncode({
+          'id': clientUserId,
+          'user_id': clientUserId,
+          'email': cleanEmail,
+          'full_name': contactName.trim(),
+          'nom_complet': contactName.trim(),
+          'company': companyName.trim(),
+          'entreprise': companyName.trim(),
+          'phone': phone.trim(),
+          'telephone': phone.trim(),
+          'secteur': sector,
+          'role': 'client',
+          'statut_compte': 'actif',
+          'statut': 'actif',
+          'is_disabled': false,
+          'is_verified': false,
+          'created_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        }),
+      );
+
+      if (profileRes.statusCode >= 400) {
+        final lower = profileRes.body.toLowerCase();
+        if (lower.contains('duplicate') || lower.contains('unique') || lower.contains('already')) {
+          return {'success': false, 'error': _alreadyExistsMessage()};
+        }
+        return {
+          'success': false,
+          'error': 'Le compte Auth a été créé, mais le profil n\'a pas pu être enregistré. Contactez le support avant de réessayer.',
+        };
+      }
+
+      final loginRes = await login(cleanEmail, cleanPass);
+      if (loginRes['success'] == true) return loginRes;
+      return {
+        'success': true,
+        'pending_confirmation': true,
+        'message': 'Compte créé. Confirmez votre e-mail, puis connectez-vous. Vos informations de profil sont enregistrées et ne seront pas écrasées à la prochaine connexion.',
+      };
     } catch (e) {
       return {'success': false, 'error': 'Impossible de contacter le serveur : ${e.toString()}'};
     }
@@ -413,6 +508,7 @@ class AuthService {
 
   Future<void> logout() async {
     _currentUser = null;
+    setSharedAccessToken(null);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
   }

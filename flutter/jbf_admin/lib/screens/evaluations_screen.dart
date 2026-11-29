@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../services/auth_service.dart';
 
 class EvaluationItem {
   final String id;
@@ -63,7 +64,7 @@ class _EvaluationsScreenState extends State<EvaluationsScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/avis_clients?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -93,7 +94,7 @@ class _EvaluationsScreenState extends State<EvaluationsScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/avis_clients?id=eq.${item.id}'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
         },
         body: jsonEncode({'approuve': approve}),
@@ -133,7 +134,7 @@ class _EvaluationsScreenState extends State<EvaluationsScreen> {
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/avis_clients?id=eq.${item.id}'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
       } catch (_) {}

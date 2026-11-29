@@ -249,16 +249,7 @@
       }
     }
 
-    // Fallback stockage local synchronisé du client
-    if (list.length === 0) {
-      try {
-        const stored = localStorage.getItem('JBF_MISSIONS_LOCAL');
-        if (stored) {
-          const localList = JSON.parse(stored);
-          list = localList.filter(m => !m.client_email || m.client_email.toLowerCase() === clientEmail);
-        }
-      } catch(e) {}
-    }
+    // Pas de fusion JBF_MISSIONS_LOCAL : liste vide si rien en base.
 
     // Calcul des KPIs réels de chantiers
     const actives = list.filter(m => m.statut !== 'termine').length;
@@ -271,7 +262,7 @@
 
     if (elActives) elActives.textContent = `${actives} Chantier(s)`;
     if (elTerminees) elTerminees.textContent = `${terminees} Livré(s)`;
-    if (elEffectifs) elEffectifs.textContent = effectifs > 0 ? `${effectifs} Agents` : `${actives * 4} Mobilisables`;
+    if (elEffectifs) elEffectifs.textContent = effectifs > 0 ? `${effectifs} Agents` : '0 Agent';
 
     if (!list || list.length === 0) {
       tbody.innerHTML = `
@@ -300,24 +291,6 @@
           <td>${escapeHtml(m.site || m.site_intervention || 'RDC')}</td>
           <td>${escapeHtml(m.chef || m.chef_equipe || 'Superviseur JBF')}</td>
           <td>${escapeHtml(m.effectif ? String(m.effectif) + ' agents' : 'Équipe JBF')}</td>
-          <td>
-            <div style="font-size:0.75rem;margin-bottom:3px;font-weight:700;">${pct}% Réalisé</div>
-            <div style="background:#F1F5F9;height:7px;border-radius:4px;overflow:hidden;width:140px;">
-              <div style="background:${barColor};width:${pct}%;height:100%;"></div>
-            </div>
-          </td>
-          <td><span class="badge-status ${statusClass}">${statusLabel}</span></td>
-          <td style="text-align:right;">
-            <div class="table-actions">
-              <button class="btn btn-whatsapp btn-sm" onclick="window.clientCore.openWhatsAppDirect('Point d\\'avancement mission ${m.id}')">
-                <i class="bi bi-whatsapp"></i> Chef d'Équipe
-              </button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
-  }
           <td>
             <div style="font-size:0.75rem;margin-bottom:3px;font-weight:700;">${pct}% Réalisé</div>
             <div style="background:#F1F5F9;height:7px;border-radius:4px;overflow:hidden;width:140px;">

@@ -15,22 +15,22 @@ class ClientUser {
     required this.companyName,
     required this.email,
     required this.phone,
-    this.sector = 'Mines & Industrie',
-    this.site = 'Haut-Katanga / Lualaba',
+    this.sector = '',
+    this.site = '',
     this.role = 'client',
     this.token,
   });
 
   factory ClientUser.fromJson(Map<String, dynamic> json) {
     return ClientUser(
-      id: json['id']?.toString() ?? 'cli-${DateTime.now().millisecondsSinceEpoch}',
-      fullName: json['full_name'] ?? json['nom'] ?? json['contact_name'] ?? 'Partenaire JBF',
-      companyName: json['company_name'] ?? json['entreprise'] ?? json['societe'] ?? 'Société Partenaire',
-      email: json['email'] ?? '',
-      phone: json['phone'] ?? json['telephone'] ?? '+243',
-      sector: json['sector'] ?? json['secteur'] ?? 'Mines & Industrie',
-      site: json['site'] ?? json['localite'] ?? 'Haut-Katanga / Lualaba',
-      role: json['role'] ?? 'client',
+      id: json['id']?.toString() ?? json['user_id']?.toString() ?? '',
+      fullName: (json['full_name'] ?? json['nom_complet'] ?? json['nom'] ?? json['contact_name'] ?? '').toString(),
+      companyName: (json['company'] ?? json['company_name'] ?? json['entreprise'] ?? json['societe'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      phone: (json['phone'] ?? json['telephone'] ?? '').toString(),
+      sector: (json['secteur'] ?? json['sector'] ?? '').toString(),
+      site: (json['province'] ?? json['city'] ?? json['ville'] ?? json['site'] ?? json['localite'] ?? '').toString(),
+      role: (json['role'] ?? 'client').toString(),
       token: json['token']?.toString(),
     );
   }
@@ -141,6 +141,7 @@ class ClientFacture {
   final String date;
   final String echeance;
   final String statut; // payee, en_attente, echeance
+  final Map<String, dynamic> raw;
 
   ClientFacture({
     required this.id,
@@ -150,17 +151,35 @@ class ClientFacture {
     required this.date,
     required this.echeance,
     required this.statut,
+    this.raw = const {},
   });
 
   factory ClientFacture.fromJson(Map<String, dynamic> json) {
+    final montant = json['montant_ttc'] ?? json['montant_usd'] ?? json['montant'] ?? json['montant_ht'] ?? 0;
+    final date = json['date_emission'] ?? json['date'] ?? json['created_at'] ?? '';
+    final echeance = json['date_echeance'] ?? json['echeance'] ?? '';
+    final rawStatut = (json['statut'] ?? 'en_attente').toString();
+    String statut = rawStatut;
+    if (rawStatut == 'payee' || rawStatut == 'paye' || rawStatut == 'acquittee') {
+      statut = 'payee';
+    } else if (rawStatut == 'en_retard') {
+      statut = 'echeance';
+    }
+    final libelle = (json['libelle'] ??
+            json['designation'] ??
+            json['client_nom'] ??
+            json['description'] ??
+            '')
+        .toString();
     return ClientFacture(
       id: json['id']?.toString() ?? '',
-      reference: json['reference'] ?? 'FACT-2026-001',
-      libelle: json['libelle'] ?? 'Prestation Sous-traitance',
-      montantUsd: double.tryParse(json['montant_usd']?.toString() ?? '0') ?? 0.0,
-      date: json['date'] ?? '2026-03-01',
-      echeance: json['echeance'] ?? '2026-03-31',
-      statut: json['statut'] ?? 'en_attente',
+      reference: (json['numero_facture'] ?? json['reference'] ?? '').toString(),
+      libelle: libelle.isNotEmpty ? libelle : 'Non renseigné',
+      montantUsd: double.tryParse(montant.toString()) ?? 0.0,
+      date: date.toString(),
+      echeance: echeance.toString(),
+      statut: statut,
+      raw: Map<String, dynamic>.from(json),
     );
   }
 }

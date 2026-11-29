@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
+import '../services/auth_service.dart';
+import '../utils/file_picker_helper.dart';
 
 class CustomCmsElement {
   final String id;
@@ -99,6 +102,13 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
   final _phoneAppelsCtrl = TextEditingController(text: '+243 822 357 053');
   final _emailOfficielCtrl = TextEditingController(text: 'dankande3@gmail.com');
   final _adresseSiegeCtrl = TextEditingController(text: 'Lubumbashi, Haut-Katanga, RDC');
+  final _entrepriseNomCtrl = TextEditingController();
+  final _entrepriseNifCtrl = TextEditingController();
+  final _entrepriseRccmCtrl = TextEditingController();
+  final _entrepriseIdnatCtrl = TextEditingController();
+  final _entrepriseTvaTauxCtrl = TextEditingController();
+  List<Map<String, dynamic>> _entrepriseDocs = [];
+  bool _uploadingEntrepriseDoc = false;
 
   // Textes & Slogans
   final _titreHeroCtrl = TextEditingController(text: 'Leader Multi-Services & Sous-Traitance Agréée ARSP en RDC');
@@ -106,6 +116,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
 
   // Toggles natifs de Sections & Pages
   final Map<String, bool> _sectionToggles = {
+    'animations_3d_site': true,
     'hero_3d_experience': true,
     'banniere_recrutement': true,
     'section_15_services': true,
@@ -120,7 +131,8 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
   };
 
   final Map<String, String> _sectionLabels = {
-    'hero_3d_experience': 'Expérience WebGL 3D & Cristaux Miniers (Page d\'accueil)',
+    'animations_3d_site': 'Animations 3D du site (accueil, connexion et formulaires)',
+    'hero_3d_experience': 'Expérience WebGL 3D & Cristaux Miniers (Page d\'accueil uniquement)',
     'banniere_recrutement': 'Bandeau & Campagne de Recrutement Public',
     'section_15_services': 'Grille & Catalogue des 15 Pôles de Services JBF',
     'section_temoignages_avis': 'Section des Avis & Témoignages Clients vérifiés',
@@ -164,6 +176,11 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
     _phoneAppelsCtrl.dispose();
     _emailOfficielCtrl.dispose();
     _adresseSiegeCtrl.dispose();
+    _entrepriseNomCtrl.dispose();
+    _entrepriseNifCtrl.dispose();
+    _entrepriseRccmCtrl.dispose();
+    _entrepriseIdnatCtrl.dispose();
+    _entrepriseTvaTauxCtrl.dispose();
     _titreHeroCtrl.dispose();
     _sousTitreHeroCtrl.dispose();
     super.dispose();
@@ -193,7 +210,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?select=*'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -214,6 +231,26 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
               _emailOfficielCtrl.text = val;
             } else if (cle == 'contact_adresse') {
               _adresseSiegeCtrl.text = val;
+            } else if (cle == 'entreprise_nom') {
+              _entrepriseNomCtrl.text = val;
+            } else if (cle == 'entreprise_nif') {
+              _entrepriseNifCtrl.text = val;
+            } else if (cle == 'entreprise_rccm') {
+              _entrepriseRccmCtrl.text = val;
+            } else if (cle == 'entreprise_idnat') {
+              _entrepriseIdnatCtrl.text = val;
+            } else if (cle == 'entreprise_tva_taux') {
+              _entrepriseTvaTauxCtrl.text = val;
+            } else if (cle == 'entreprise_documents_json') {
+              try {
+                final dec = jsonDecode(val);
+                if (dec is List) {
+                  _entrepriseDocs = dec
+                      .whereType<Map>()
+                      .map((e) => Map<String, dynamic>.from(e))
+                      .toList();
+                }
+              } catch (_) {}
             } else if (cle == 'titre_hero_principal') {
               _titreHeroCtrl.text = val;
             } else if (cle == 'soustitre_hero_principal') {
@@ -240,7 +277,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/faq_items?select=*&order=ordre_affichage.asc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -253,10 +290,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
       }
     } catch (_) {}
 
-    // 4. Si la FAQ est encore vide, peupler par défaut avec les 12 questions officielles
-    if (_faqItems.isEmpty) {
-      _faqItems = _getOfficialDefaultFaq();
-    }
+    // 4. Base vide = FAQ vide (non publiée). Ne pas inventer les questions officielles comme contenu live.
 
     if (mounted) setState(() => _isLoading = false);
   }
@@ -350,6 +384,78 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
     ];
   }
 
+
+  Future<void> _ajouterDocumentEntreprise() async {
+    final picked = await FilePickerHelper.pickOfficialDocument();
+    if (picked == null) return;
+    final titreCtrl = TextEditingController(text: picked.name);
+    if (!mounted) return;
+    final titre = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Intitulé du document'),
+        content: TextField(
+          controller: titreCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Titre affiché sur les pages légales',
+            helperText: 'Ex. registre de commerce, statuts — uniquement le vrai document.',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Annuler')),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(titreCtrl.text.trim()),
+            style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
+            child: const Text('Téléverser'),
+          ),
+        ],
+      ),
+    );
+    if (titre == null) return;
+    setState(() => _uploadingEntrepriseDoc = true);
+    final url = await FilePickerHelper.uploadToSupabase(
+      file: picked,
+      bucket: 'documents_entreprise',
+    );
+    if (!mounted) return;
+    setState(() => _uploadingEntrepriseDoc = false);
+    if (url == null || url.startsWith('data:')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "Le document n'a pas pu être déposé. Vérifiez que la migration du bucket documents_entreprise a été appliquée, puis réessayez.",
+          ),
+          backgroundColor: AppConfig.dangerRed,
+        ),
+      );
+      return;
+    }
+    final path = url.split('/documents_entreprise/').length > 1
+        ? url.split('/documents_entreprise/').last
+        : picked.name;
+    setState(() {
+      _entrepriseDocs = [
+        ..._entrepriseDocs,
+        {
+          'id': DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
+          'titre': titre.isEmpty ? picked.name : titre,
+          'path': path,
+          'url': url,
+          'published': true,
+          'uploaded_at': DateTime.now().toUtc().toIso8601String(),
+        },
+      ];
+    });
+  }
+
+  void _retirerDocumentEntreprise(int index) {
+    setState(() {
+      final next = [..._entrepriseDocs];
+      next.removeAt(index);
+      _entrepriseDocs = next;
+    });
+  }
+
   Future<void> _saveCmsConfig() async {
     setState(() => _isSaving = true);
 
@@ -366,6 +472,12 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
       {'cle_nom': 'contact_appels', 'cle_valeur': _phoneAppelsCtrl.text.trim()},
       {'cle_nom': 'contact_email', 'cle_valeur': _emailOfficielCtrl.text.trim()},
       {'cle_nom': 'contact_adresse', 'cle_valeur': _adresseSiegeCtrl.text.trim()},
+      {'cle_nom': 'entreprise_nom', 'cle_valeur': _entrepriseNomCtrl.text.trim()},
+      {'cle_nom': 'entreprise_nif', 'cle_valeur': _entrepriseNifCtrl.text.trim()},
+      {'cle_nom': 'entreprise_rccm', 'cle_valeur': _entrepriseRccmCtrl.text.trim()},
+      {'cle_nom': 'entreprise_idnat', 'cle_valeur': _entrepriseIdnatCtrl.text.trim()},
+      {'cle_nom': 'entreprise_tva_taux', 'cle_valeur': _entrepriseTvaTauxCtrl.text.trim()},
+      {'cle_nom': 'entreprise_documents_json', 'cle_valeur': jsonEncode(_entrepriseDocs)},
       {'cle_nom': 'titre_hero_principal', 'cle_valeur': _titreHeroCtrl.text.trim()},
       {'cle_nom': 'soustitre_hero_principal', 'cle_valeur': _sousTitreHeroCtrl.text.trim()},
       {
@@ -386,13 +498,16 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
       rows.add({'cle_nom': 'cms_${elem.key}', 'cle_valeur': elem.isActive ? elem.value : '__DESACTIVE__'});
     }
 
+    int configFailures = 0;
+    String? lastError;
+
     try {
       for (var r in rows) {
         final res = await http.post(
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?on_conflict=cle_nom'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
             'Content-Type': 'application/json; charset=utf-8',
             'Prefer': 'resolution=merge-duplicates',
           },
@@ -400,15 +515,19 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
         );
 
         if (res.statusCode >= 400) {
-          await http.patch(
-            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?cle_nom=eq.${Uri.encodeComponent(r['cle_nom'])}'),
+          final patch = await http.patch(
+            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?cle_nom=eq.${Uri.encodeComponent('${r['cle_nom']}')}'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
               'Content-Type': 'application/json; charset=utf-8',
             },
             body: utf8.encode(jsonEncode({'cle_valeur': r['cle_valeur']})),
           );
+          if (patch.statusCode >= 400) {
+            configFailures++;
+            lastError = 'HTTP ${patch.statusCode} (${r['cle_nom']})';
+          }
         }
       }
 
@@ -419,7 +538,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/faq_items?on_conflict=question'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
               'Content-Type': 'application/json; charset=utf-8',
               'Prefer': 'resolution=merge-duplicates',
             },
@@ -433,10 +552,25 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
           );
         } catch (_) {}
       }
-    } catch (_) {}
+    } catch (e) {
+      configFailures++;
+      lastError = e.toString();
+    }
 
     if (!mounted) return;
     setState(() => _isSaving = false);
+    if (configFailures > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'La synchronisation CMS a échoué${lastError != null ? ' : $lastError' : ''}. '
+            "Les interrupteurs n'ont pas été enregistrés dans la base.",
+          ),
+          backgroundColor: AppConfig.dangerRed,
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Configuration et FAQ synchronisées en UTF-8 avec le site web et les applications !'),
@@ -657,7 +791,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
             ],
           ),
           content: SizedBox(
-            width: 520,
+            width: AppLayout.dialogWidth(context, 520),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1017,7 +1151,7 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
 
           // BLOC 2: COORDONNÉES OFFICIELLES
           _buildCard(
-            title: '2. Coordonnées Officielles (Numéros, Emails & Siège)',
+            title: '2. Coordonnées Officielles & Documents d\'entreprise (Factures, Politique & CGU)',
             icon: Icons.contact_phone,
             child: Column(
               children: [
@@ -1067,6 +1201,148 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
                       ),
                     ),
                   ],
+                ),
+
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _entrepriseNomCtrl,
+                  decoration: const InputDecoration(
+                    labelText: "Nom légal de l'établissement (factures, politique, CGU, mentions)",
+                    prefixIcon: Icon(Icons.business),
+                    helperText: 'Laissé vide : le nom déjà utilisé sur le site (JBF Service SARL) s’affiche.',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _entrepriseNifCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'NIF (RDC)',
+                          prefixIcon: Icon(Icons.badge_outlined),
+                          helperText: 'Non renseigné si vide — ne pas inventer.',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: TextField(
+                        controller: _entrepriseRccmCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'RCCM',
+                          prefixIcon: Icon(Icons.assignment_outlined),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _entrepriseIdnatCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'IDNAT',
+                          prefixIcon: Icon(Icons.fingerprint),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: TextField(
+                        controller: _entrepriseTvaTauxCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Taux de TVA (%) — uniquement s’il est connu',
+                          prefixIcon: Icon(Icons.percent),
+                          helperText: 'Vide = TVA affichée telle que stockée sur la facture, sans taux inventé.',
+                        ),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 18),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Documents officiels (registre, statuts, attestations)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.grey.shade800),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Les fichiers publiés apparaissent sur la politique de confidentialité, les CGU et les mentions légales après enregistrement. Aucun document n\'est inventé.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+                const SizedBox(height: 10),
+                if (_entrepriseDocs.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text('Aucun document déposé pour le moment.', style: TextStyle(fontSize: 12.5, color: Colors.grey)),
+                  ),
+                ...List.generate(_entrepriseDocs.length, (i) {
+                  final d = _entrepriseDocs[i];
+                  final titre = (d['titre'] ?? d['nom'] ?? 'Document').toString();
+                  final published = d['published'] != false;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF4F4F5),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.picture_as_pdf_outlined, color: AppConfig.brandPink, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(titre, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Publié', style: TextStyle(fontSize: 11)),
+                            Switch(
+                              value: published,
+                              activeColor: AppConfig.brandPink,
+                              onChanged: (v) {
+                                setState(() {
+                                  final next = [..._entrepriseDocs];
+                                  next[i] = {...d, 'published': v};
+                                  _entrepriseDocs = next;
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          tooltip: 'Retirer de la liste',
+                          onPressed: () => _retirerDocumentEntreprise(i),
+                          icon: const Icon(Icons.delete_outline, color: AppConfig.dangerRed),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _uploadingEntrepriseDoc ? null : _ajouterDocumentEntreprise,
+                    icon: _uploadingEntrepriseDoc
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppConfig.brandPink))
+                        : const Icon(Icons.upload_file, size: 18),
+                    label: Text(_uploadingEntrepriseDoc ? 'Téléversement…' : 'Joindre un document officiel'),
+                    style: OutlinedButton.styleFrom(foregroundColor: AppConfig.brandPink),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Pensez à enregistrer la configuration CMS pour que le site public se mette à jour.',
+                  style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
                 ),
               ],
             ),

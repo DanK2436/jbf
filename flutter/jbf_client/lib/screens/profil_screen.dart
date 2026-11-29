@@ -66,10 +66,8 @@ class _ProfilScreenState extends State<ProfilScreen> {
           ? '${AppConfig.supabaseUrl}/rest/v1/profiles?id=eq.${widget.client.id}'
           : '${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.${widget.client.email}';
 
-      final authToken = widget.client.token ?? AppConfig.supabaseAnonKey;
       final headers = {
-        'apikey': AppConfig.supabaseAnonKey,
-        'Authorization': 'Bearer $authToken',
+        ...AuthService.restHeaders(),
         'Content-Type': 'application/json',
         'Prefer': 'return=representation',
       };
@@ -86,22 +84,32 @@ class _ProfilScreenState extends State<ProfilScreen> {
         'updated_at': DateTime.now().toIso8601String(),
       };
 
-      final res = await http.patch(
+      var res = await http.patch(
         Uri.parse(url),
         headers: headers,
         body: jsonEncode(payload),
       );
 
-      // Si le PATCH par id n'a pas trouvé ou a échoué, essayer par email
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        await http.patch(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.${widget.client.email}'),
+        res = await http.patch(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.${Uri.encodeComponent(widget.client.email)}'),
           headers: headers,
           body: jsonEncode(payload),
         );
       }
 
-      // Mettre à jour la session locale immédiatement
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        if (!mounted) return;
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Le profil n\'a pas pu être enregistré (HTTP ${res.statusCode}). Les informations n\'ont pas été modifiées en base.'),
+            backgroundColor: AppConfig.dangerRed,
+          ),
+        );
+        return;
+      }
+
       final updatedUser = ClientUser(
         id: widget.client.id,
         fullName: _nameCtrl.text.trim(),
@@ -120,7 +128,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Profil entreprise mis à jour et enregistré avec succès !'),
+          content: Text('Profil enregistré. Ces informations seront conservées à la prochaine connexion.'),
           backgroundColor: AppConfig.successGreen,
         ),
       );
@@ -143,35 +151,39 @@ class _ProfilScreenState extends State<ProfilScreen> {
     }
 
     try {
-      // Mise à jour mot de passe dans Supabase Auth et profil
       final authToken = widget.client.token;
-      if (authToken != null && authToken.isNotEmpty) {
-        await http.put(
-          Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer $authToken',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({'password': newPass}),
+      if (authToken == null || authToken.isEmpty || authToken.startsWith('token-')) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Session Auth invalide. Reconnectez-vous pour changer le mot de passe.'),
+            backgroundColor: AppConfig.dangerRed,
+          ),
         );
+        return;
       }
 
-      // Sauvegarde de secours dans permissions_detaillees['password']
-      await http.patch(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.${widget.client.email}'),
+      final res = await http.put(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': 'Bearer $authToken',
           'Content-Type': 'application/json',
         },
-        body: jsonEncode({
-          'permissions_detaillees': {'password': newPass},
-          'updated_at': DateTime.now().toIso8601String(),
-        }),
+        body: jsonEncode({'password': newPass}),
       );
 
       if (!mounted) return;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Le mot de passe n\'a pas pu être mis à jour (HTTP ${res.statusCode}).'),
+            backgroundColor: AppConfig.dangerRed,
+          ),
+        );
+        return;
+      }
+
       _oldPassCtrl.clear();
       _newPassCtrl.clear();
       ScaffoldMessenger.of(context).showSnackBar(

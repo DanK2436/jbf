@@ -1,3 +1,5 @@
+// Écran non branché : la connexion membre n'a pas d'OTP après le mot de passe (Auth seulement).
+// Ne pas réactiver comme porte d'entrée de connexion. OtpService n'est pas le contrôle d'accès réel.
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/auth_service.dart';
@@ -38,11 +40,17 @@ class _OtpScreenState extends State<OtpScreen> {
 
   Future<void> _sendInitialOtp() async {
     setState(() => _isSending = true);
-    await _otpService.sendOtpEmail(_currentEmail, agentNom: widget.agentNom);
+    final res = await _otpService.sendOtpEmail(_currentEmail, agentNom: widget.agentNom);
     if (!mounted) return;
     setState(() {
       _isSending = false;
-      _successMessage = 'Code envoyé à $_currentEmail';
+      if (res['success'] == true) {
+        _successMessage = 'Code envoyé à $_currentEmail';
+        _errorMessage = null;
+      } else {
+        _successMessage = null;
+        _errorMessage = (res['error'] ?? "L'envoi du code a échoué.").toString();
+      }
     });
   }
 
@@ -87,11 +95,17 @@ class _OtpScreenState extends State<OtpScreen> {
                 _isSending = true;
                 _errorMessage = null;
               });
-              await _otpService.sendOtpEmail(newMail, agentNom: widget.agentNom);
+              final sent = await _otpService.sendOtpEmail(newMail, agentNom: widget.agentNom);
               if (!mounted) return;
               setState(() {
                 _isSending = false;
-                _successMessage = 'Nouveau code envoyé à $newMail';
+                if (sent['success'] == true) {
+                  _successMessage = 'Nouveau code envoyé à $newMail';
+                  _errorMessage = null;
+                } else {
+                  _successMessage = null;
+                  _errorMessage = (sent['error'] ?? "L'envoi du code a échoué.").toString();
+                }
               });
             },
             child: const Text('Enregistrer & Renvoyer'),
@@ -113,9 +127,8 @@ class _OtpScreenState extends State<OtpScreen> {
       _errorMessage = null;
     });
 
-    final isValid = _otpService.verifyOtp(input);
-
-    if (isValid) {
+    final checked = await _otpService.verifyServerOtp(_currentEmail, input);
+    if (checked['success'] == true) {
       await widget.authService.completeLogin();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -126,21 +139,25 @@ class _OtpScreenState extends State<OtpScreen> {
     } else {
       setState(() {
         _isVerifying = false;
-        _errorMessage = 'Code OTP incorrect ou expiré. Veuillez vérifier votre boîte email ou renvoyer un code.';
+        _errorMessage = (checked['error'] ?? 'Code OTP incorrect ou expiré. Veuillez vérifier votre boîte email ou renvoyer un code.').toString();
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isSmall = MediaQuery.sizeOf(context).width < 450;
+    final pad = isSmall ? 16.0 : 24.0;
+    final inner = isSmall ? 20.0 : 32.0;
     return Scaffold(
       backgroundColor: const Color(0xFFEBEBF0),
-      body: Center(
+      body: SafeArea(
+        child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
+          padding: EdgeInsets.fromLTRB(pad, pad, pad, pad + MediaQuery.viewInsetsOf(context).bottom),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 460),
-            padding: const EdgeInsets.all(32.0),
+            padding: EdgeInsets.all(inner),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
@@ -320,6 +337,7 @@ class _OtpScreenState extends State<OtpScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

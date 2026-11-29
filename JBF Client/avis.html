@@ -288,6 +288,7 @@
 <script src="js/whatsapp-config.js"></script>
 <script src="js/whatsapp-auth.js"></script>
 <script src="js/client-core.js"></script>
+<script src="js/jbf-3d-flag.js"></script>
 <script src="js/client-3d-forms.js"></script>
 
 <script>
@@ -328,14 +329,7 @@
       }
     }
 
-    // 2. Local fallback
-    try {
-      const stored = localStorage.getItem('JBF_REVIEWS_LOCAL');
-      if (stored) {
-        const local = JSON.parse(stored);
-        list = [...local, ...list];
-      }
-    } catch (e) {}
+    // Pas de fusion JBF_REVIEWS_LOCAL : seules les lignes en base s'affichent.
 
     // Déduplication
     const seen = new Set();
@@ -445,9 +439,9 @@
     try {
       const restRes = await fetch(`${sbUrl}/rest/v1/avis_clients`, {
         method: 'POST',
-        headers: {
+        headers: window.clientCore?.getSupabaseRestHeaders({ Prefer: 'return=minimal' }) || {
           'apikey': sbKey,
-          'Authorization': `Bearer ${sbKey}`,
+          'Authorization': 'Bearer ' + (window.clientCore?.getClientAccessToken?.() || sbKey),
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal'
         },
@@ -469,25 +463,12 @@
       }
     }
 
-    // 3. Repli Backend Express API (/api/avis avec supabaseAdmin service-role)
     if (!inserted) {
-      try {
-        const apiRes = await fetch('/api/avis', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nom: newRev.nom,
-            entreprise: newRev.entreprise,
-            service: newRev.service,
-            note: rating,
-            commentaire: text
-          })
-        });
-        if (apiRes.ok) inserted = true;
-      } catch (_) {}
+      window.clientCore.showToast("Votre avis n'a pas pu être transmis. Vérifiez votre connexion et réessayez.", 'error');
+      return;
     }
 
-    // 4. Notification instantanée à l'admin dans le flux de messages
+    // Notification à l'admin (best-effort)
     try {
       const notifCanal = clientEmail ? ('client_' + clientEmail) : 'general';
       await fetch(`${sbUrl}/rest/v1/messages_chat`, {
@@ -510,18 +491,10 @@
       });
     } catch (_) {}
 
-    // 5. Cache local pour affichage réactif immédiat
-    newRev.id = 'rev-' + Date.now();
-    clientReviewsList.unshift(newRev);
-    try {
-      localStorage.setItem('JBF_REVIEWS_LOCAL', JSON.stringify(clientReviewsList));
-    } catch(e) {}
-
     window.clientCore.closeModal('newReviewModal');
     document.getElementById('reviewText').value = '';
     document.getElementById('reviewSite').value = '';
-    updateReviewKPIs();
-    renderReviewsTable();
+    await loadClientReviews();
     window.clientCore.showToast('Merci ! Votre avis a été transmis à l\'administration JBF et sera publié après modération.', 'success');
   }
 

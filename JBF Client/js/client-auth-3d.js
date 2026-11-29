@@ -287,6 +287,7 @@
         return;
       }
       animId = requestAnimationFrame(animate);
+      window._jbfAuth3DAnimationId = animId;
 
       if (!prefersReducedMotion) {
         mouse.x += (mouse.targetX - mouse.x) * 0.04;
@@ -319,9 +320,28 @@
     animate();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initAuth3D);
-  } else {
-    initAuth3D();
+  function bootAuth3D() {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const start = function () {
+      if (reduced || (window.JBF3D && typeof window.JBF3D.isEnabled === 'function' && !window.JBF3D.isEnabled())) {
+        if (window.JBF3D && typeof window.JBF3D.disableVisuals === 'function') window.JBF3D.disableVisuals();
+        const existing = document.getElementById('auth3DCanvas');
+        if (existing) {
+          existing.style.display = 'none';
+          existing.setAttribute('aria-hidden', 'true');
+        }
+        return;
+      }
+      initAuth3D();
+    };
+    if (window.JBF3D && typeof window.JBF3D.whenReady === 'function') {
+      window.JBF3D.whenReady(start);
+    } else if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
   }
+
+  bootAuth3D();
 })();

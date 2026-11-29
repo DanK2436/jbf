@@ -31,6 +31,18 @@ Deno.serve(async (req) => {
     const role = staffType === 'sub_admin' || staffType === 'sous_admin' ? 'sous_admin' : 'membre';
     const poste = role === 'sous_admin' ? 'Sous-Administrateur Délégué' : String(body.poste || body.fonction || 'Collaborateur JBF');
 
+    const { data: existingProfiles } = await admin
+      .from('profiles')
+      .select('id')
+      .ilike('email', email)
+      .limit(1);
+    if (existingProfiles && existingProfiles.length > 0) {
+      return new Response(JSON.stringify({ success: false, error: 'Un compte existe déjà avec cette adresse.' }), {
+        status: 409,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     let userId: string | undefined;
     const { data: created, error: createErr } = await admin.auth.admin.createUser({
       email,
@@ -43,30 +55,18 @@ Deno.serve(async (req) => {
       userId = created.user.id;
     } else if (createErr) {
       const msg = createErr.message || '';
-      const alreadyExists = /already|registered|exists/i.test(msg);
-      if (!alreadyExists) throw createErr;
-
-      let page = 1;
-      const perPage = 200;
-      while (!userId && page <= 10) {
-        const { data: listData } = await admin.auth.admin.listUsers({ page, perPage });
-        const found = listData?.users?.find((u) => u.email?.toLowerCase() === email);
-        if (found?.id) userId = found.id;
-        if (!listData?.users?.length || listData.users.length < perPage) break;
-        page += 1;
+      if (/already|registered|exists/i.test(msg)) {
+        return new Response(JSON.stringify({ success: false, error: 'Un compte existe déjà avec cette adresse.' }), {
+          status: 409,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       }
-      if (!userId) throw createErr;
-
-      await admin.auth.admin.updateUserById(userId, {
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: fullName, phone, role, permissions },
-      });
+      throw createErr;
     }
 
     if (!userId) throw new Error('Impossible de créer le compte Auth.');
 
-    await admin.from('profiles').upsert({
+    const { error: profileErr } = await admin.from('profiles').insert({
       id: userId,
       email,
       full_name: fullName,
@@ -75,9 +75,19 @@ Deno.serve(async (req) => {
       poste,
       permissions: role === 'sous_admin' ? permissions : undefined,
       is_verified: true,
+      created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
-      ...(body.extraProfile || {}),
     });
+    if (profileErr) {
+      const msg = String(profileErr.message || '').toLowerCase();
+      if (msg.includes('duplicate') || msg.includes('unique') || msg.includes('already')) {
+        return new Response(JSON.stringify({ success: false, error: 'Un compte existe déjà avec cette adresse.' }), {
+          status: 409,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      throw profileErr;
+    }
 
     if (role === 'sous_admin') {
       await admin.from('admin_accounts').upsert({

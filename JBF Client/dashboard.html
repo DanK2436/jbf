@@ -59,6 +59,7 @@
   <!-- Chart.js 4 Enterprise UMD -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <!-- Three.js 3D WebGL Engine -->
+  <script src="js/jbf-3d-flag.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
   <script src="js/client-3d-forms.js"></script>
 </head>
@@ -454,16 +455,7 @@
       }
     }
 
-    // Fallback stockage local si Supabase en attente ou hors ligne
-    try {
-      const storedDevis = localStorage.getItem('JBF_DEVIS_LOCAL');
-      if (storedDevis) {
-        const localList = JSON.parse(storedDevis);
-        // Ne garder que les devis du client courant
-        const filteredLocal = localList.filter(d => !d.email || d.email.toLowerCase() === clientEmail);
-        devisList = [...devisList, ...filteredLocal];
-      }
-    } catch (e) {}
+    // Pas de fusion JBF_DEVIS_LOCAL : seules les lignes vraiment lues en base s'affichent.
 
     // Déduplication par id
     const seenDevis = new Set();
@@ -647,9 +639,9 @@
     try {
       const restRes = await fetch(`${sbUrl}/rest/v1/demandes_devis`, {
         method: 'POST',
-        headers: {
+        headers: window.clientCore?.getSupabaseRestHeaders({ Prefer: 'return=representation' }) || {
           'apikey': sbKey,
-          'Authorization': `Bearer ${sbKey}`,
+          'Authorization': 'Bearer ' + (window.clientCore?.getClientAccessToken?.() || sbKey),
           'Content-Type': 'application/json',
           'Prefer': 'return=representation'
         },
@@ -676,37 +668,23 @@
       }
     }
 
-    // 3. Backend API fallback
     if (!devisSaved) {
-      try {
-        const apiRes = await fetch('/api/devis', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nom: clientNom,
-            societe: clientSociete,
-            telephone: clientPhone,
-            email: clientEmail,
-            services: [service],
-            localite: site,
-            message: details
-          })
-        });
-        if (apiRes.ok) devisSaved = true;
-      } catch (_) {}
+      window.clientCore.showToast("Votre demande de devis n'a pas pu être transmise. Vérifiez votre connexion et réessayez.", 'error');
+      return;
     }
 
-    // 4. Notification chat admin
+    // Notification chat admin (best-effort, n'invente pas un succès devis)
     try {
       const notifCanal = clientEmail ? ('client_' + clientEmail) : 'general';
+      const headers = window.clientCore?.getSupabaseRestHeaders({ Prefer: 'return=minimal' }) || {
+        'apikey': sbKey,
+        'Authorization': 'Bearer ' + (window.clientCore?.getClientAccessToken?.() || sbKey),
+        'Content-Type': 'application/json',
+        'Prefer': 'return=minimal'
+      };
       await fetch(`${sbUrl}/rest/v1/messages_chat`, {
         method: 'POST',
-        headers: {
-          'apikey': sbKey,
-          'Authorization': `Bearer ${sbKey}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=minimal'
-        },
+        headers,
         body: JSON.stringify({
           canal_type: notifCanal,
           expediteur_id: session?.id || clientEmail || 'client-quote',
@@ -719,17 +697,8 @@
       });
     } catch (_) {}
 
-    // Sauvegarde locale de réactivité immédiate
-    let devisList = [];
-    try {
-      const stored = localStorage.getItem('JBF_DEVIS_LOCAL');
-      if (stored) devisList = JSON.parse(stored);
-    } catch (e) {}
-    devisList.unshift(newDevis);
-    localStorage.setItem('JBF_DEVIS_LOCAL', JSON.stringify(devisList));
-
     loadDashboardTables();
-    window.clientCore.showToast(`Demande de devis pour "${service}" enregistrée avec succès.`, 'success');
+    window.clientCore.showToast(`Demande de devis pour "${service}" a été transmise à la Direction JBF.`, 'success');
   }
 
   function pattern(ctx, kind) {

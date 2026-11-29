@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../utils/file_picker_helper.dart';
+import '../services/auth_service.dart';
 
 class ResourceItemModel {
   final String id;
@@ -85,7 +86,7 @@ class _ResourcesAdminScreenState extends State<ResourcesAdminScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/ressources_hse?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -359,7 +360,7 @@ class _ResourcesAdminScreenState extends State<ResourcesAdminScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/ressources_hse?id=eq.${item.id}'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode({
@@ -376,7 +377,7 @@ class _ResourcesAdminScreenState extends State<ResourcesAdminScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/ressources_hse'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode({
@@ -435,7 +436,7 @@ class _ResourcesAdminScreenState extends State<ResourcesAdminScreen> {
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/ressources_hse?id=eq.${item.id}'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
 

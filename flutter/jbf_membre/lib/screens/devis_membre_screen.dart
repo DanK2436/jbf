@@ -5,6 +5,7 @@ import '../config/app_config.dart';
 import '../models/membre_models.dart';
 import '../services/materiaux_local_service.dart';
 import '../services/supabase_service.dart';
+import '../services/auth_service.dart';
 
 class DevisLigne {
   String designation;
@@ -344,7 +345,7 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                   Uri.parse('${AppConfig.supabaseUrl}/rest/v1/devis_membres?nom_collaborateur=eq.${Uri.encodeComponent(widget.user.fullName)}&order=created_at.desc'),
                   headers: {
                     'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
                   },
                 ),
                 builder: (context, snapshot) {
@@ -409,7 +410,7 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/devis_membres?id=eq.$id'),
                                       headers: {
                                         'apikey': AppConfig.supabaseAnonKey,
-                                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                                        'Authorization': AuthService.restHeaders()['Authorization']!,
                                       },
                                     );
                                   } catch (_) {}
@@ -698,7 +699,7 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                   Uri.parse(urlM),
                   headers: {
                     'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
                     'Content-Type': 'application/json',
                   },
                   body: jsonEncode(bodyM),
@@ -716,7 +717,7 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                   Uri.parse(urlD),
                   headers: {
                     'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
                     'Content-Type': 'application/json',
                   },
                   body: jsonEncode({

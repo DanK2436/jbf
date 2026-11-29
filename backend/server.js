@@ -12,6 +12,7 @@ const rateLimit = require('express-rate-limit');
 const { createClient } = require('@supabase/supabase-js');
 const https = require('https');
 const http = require('http');
+const { mountExpress: mountOtpRoutes } = require('./otp-http');
 
 // ----- 1. VÉRIFICATION DES VARIABLES D'ENVIRONNEMENT -----
 const REQUIRED_ENV = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_ANON_KEY'];
@@ -299,8 +300,21 @@ app.post('/api/auth/register', async (req, res) => {
     if (!email || !password || !full_name) {
       return res.status(400).json({ success: false, error: 'Email, mot de passe et nom complet obligatoires.' });
     }
+    if (!req.body.token) {
+      return res.status(400).json({ success: false, error: "Code OTP requis. Demandez d'abord un code envoyé par e-mail." });
+    }
+    const { dispatch } = require('./otp-http');
+    const otpCheck = await dispatch('/api/auth/otp/verify', 'POST', {
+      email,
+      token: req.body.token,
+      challenge: req.body.challenge,
+      purpose: req.body.purpose || 'register'
+    });
+    if (!otpCheck.body || otpCheck.body.success !== true) {
+      return res.status(otpCheck.status || 400).json(otpCheck.body || { success: false, error: 'Code OTP incorrect ou expiré.' });
+    }
 
-    // Création directe de l'utilisateur avec la clé de service (contourne tout blocage dashboard)
+    // Création de l'utilisateur après vérification OTP (clé de service, e-mail déjà confirmé)
     const { data: userData, error: createError } = await supabaseAdmin.auth.admin.createUser({
       email: email,
       password: password,
@@ -508,295 +522,12 @@ app.post('/api/admin/login', async (req, res) => {
 
 // =============================================================
 // =============================================================
-// 4.2 GESTIONNAIRE OTP EMAIL MULTI-PROVIDER (BREVO 295 / RESEND 98)
+// 4.2 OTP EMAIL — Brevo puis Relais Resend (voir backend/otp-http.js)
 // =============================================================
-const activeOtpStore = new Map();
-const resetOtpStore = new Map();
+mountOtpRoutes(app);
 
-const DAILY_LIMITS = {
-  brevo: 295,
-  resend: 98,
-  total: 393
-};
-let serverEmailStats = {
-  date: new Date().toISOString().split('T')[0],
-  brevo: 0,
-  resend: 0,
-  total: 0
-};
-
-function checkAndResetServerEmailStats() {
-  const today = new Date().toISOString().split('T')[0];
-  if (serverEmailStats.date !== today) {
-    serverEmailStats = { date: today, brevo: 0, resend: 0, total: 0 };
-  }
-}
-
-async function sendTransactionalEmail(to, subject, html, preferredProvider = null) {
-  checkAndResetServerEmailStats();
-  const brevoKey = process.env.BREVO_API_KEY;
-  const resendKey = process.env.RESEND_API_KEY;
-
-  if (serverEmailStats.total >= DAILY_LIMITS.total) {
-    throw new Error('Quota quotidien global d\'envoi d\'emails atteint.');
-  }
-
-  // Priorité absolue à Brevo (295/jour). Resend intervient uniquement en relais/épuisement (98/jour)
-  const canUseBrevo = brevoKey && serverEmailStats.brevo < DAILY_LIMITS.brevo;
-  const canUseResend = resendKey && serverEmailStats.resend < DAILY_LIMITS.resend;
-
-  const sendWithBrevo = async () => {
-    if (!brevoKey) throw new Error('BREVO_API_KEY non configurée');
-    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'accept': 'application/json',
-        'api-key': brevoKey,
-        'content-type': 'application/json',
-        'User-Agent': 'JBF-Backend/1.0'
-      },
-      body: JSON.stringify({
-        sender: { name: 'JBF SERVICES', email: 'dankande3@gmail.com' },
-        to: [{ email: to }],
-        subject: subject,
-        htmlContent: html
-      })
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw new Error(err.message || `Erreur Brevo HTTP ${response.status}`);
-    }
-    serverEmailStats.brevo += 1;
-    serverEmailStats.total += 1;
-    return { success: true, provider: 'brevo' };
-  };
-
-  const sendWithResend = async () => {
-    if (!resendKey) throw new Error('RESEND_API_KEY non configurée');
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'JBF-Backend/1.0'
-      },
-      body: JSON.stringify({
-        from: 'JBF SERVICES <onboarding@resend.dev>',
-        to: [to],
-        subject: subject,
-        html: html
-      })
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw new Error(err.message || `Erreur Resend HTTP ${response.status}`);
-    }
-    serverEmailStats.resend += 1;
-    serverEmailStats.total += 1;
-    return { success: true, provider: 'resend' };
-  };
-
-  if (canUseBrevo) {
-    try {
-      return await sendWithBrevo();
-    } catch (brevoErr) {
-      console.warn('[Backend Mail] Brevo indisponible ou quota dépassé, basculement vers Resend:', brevoErr.message);
-      if (canUseResend) {
-        return await sendWithResend();
-      }
-      throw brevoErr;
-    }
-  } else if (canUseResend) {
-    return await sendWithResend();
-  } else {
-    throw new Error('Capacité d\'envoi email temporairement indisponible.');
-  }
-}
-
-function buildOtpHtmlEmail(title, otpCode, messageDesc) {
-  return `<!DOCTYPE html>
-<html>
-<body style="font-family:'Helvetica Neue',Arial,sans-serif;background:#F8FAFC;margin:0;padding:24px 16px;color:#0F172A;">
-  <div style="max-width:480px;margin:0 auto;background:#fff;border-radius:16px;border:1px solid #E2E8F0;padding:32px 28px;text-align:center;">
-    <h1 style="color:#E6007E;margin:0 0 6px;font-size:24px;">JBF SERVICES</h1>
-    <p style="font-size:12px;color:#64748B;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin:0 0 20px;">Espace Partenaires &amp; Opérations</p>
-    <h2 style="font-size:18px;margin:0 0 10px;">${title}</h2>
-    <p style="font-size:14px;color:#475569;margin:0 0 20px;">${messageDesc}</p>
-    <div style="background:#FFF0F7;border:2px dashed #E6007E;border-radius:12px;padding:20px 10px;margin:20px 0;">
-      <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#E6007E;font-family:monospace;">${otpCode}</span>
-    </div>
-    <p style="font-size:12px;color:#94A3B8;margin:16px 0 0;">Ce code expire dans 10 minutes. Ne le partagez avec personne.</p>
-  </div>
-</body>
-</html>`;
-}
-
-// POST /api/auth/otp/send — Envoi exclusif via Brevo & Resend
-app.post('/api/auth/otp/send', async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ success: false, error: 'Adresse email requise.' });
-
-    const cleanEmail = email.trim().toLowerCase();
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1000;
-
-    activeOtpStore.set(cleanEmail, { code: otpCode, expiresAt });
-
-    const html = buildOtpHtmlEmail(
-      'Code de Connexion Sécurisé',
-      otpCode,
-      'Voici votre code de sécurité à 6 chiffres pour accéder à votre espace :'
-    );
-
-    const sendRes = await sendTransactionalEmail(cleanEmail, `Code de vérification : ${otpCode}`, html);
-    console.log(`[Backend OTP] Code ${otpCode} envoyé à ${cleanEmail} via ${sendRes.provider}`);
-
-    res.json({
-      success: true,
-      provider: sendRes.provider,
-      message: `Code de vérification envoyé à ${cleanEmail} via ${sendRes.provider.toUpperCase()}.`
-    });
-  } catch (err) {
-    console.error('Erreur OTP Send:', err.message);
-    res.status(500).json({ success: false, error: err.message || 'Impossible d\'envoyer le code OTP.' });
-  }
-});
-
-// POST /api/auth/otp/verify — Validation OTP
-app.post('/api/auth/otp/verify', async (req, res) => {
-  try {
-    const { email, token } = req.body;
-    if (!email || !token) {
-      return res.status(400).json({ success: false, error: 'Email et code OTP requis.' });
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanToken = token.trim();
-
-    const stored = activeOtpStore.get(cleanEmail);
-    let isValid = (stored && stored.code === cleanToken && Date.now() <= stored.expiresAt);
-
-    if (!isValid) {
-      return res.status(400).json({ success: false, error: 'Code OTP incorrect ou expiré.' });
-    }
-
-    activeOtpStore.delete(cleanEmail);
-
-    // Récupérer ou créer profil
-    let { data: profile } = await supabaseAdmin
-      .from('profiles')
-      .select('*')
-      .eq('email', cleanEmail)
-      .maybeSingle();
-
-    if (!profile) {
-      const { data: newProf } = await supabaseAdmin.from('profiles').insert([{
-        id: 'usr_' + Date.now().toString().slice(-6),
-        email: cleanEmail,
-        full_name: cleanEmail.split('@')[0],
-        role: 'client',
-        is_verified: true
-      }]).select().single();
-      profile = newProf;
-    }
-
-    res.json({
-      success: true,
-      user: {
-        id: profile.id,
-        email: cleanEmail,
-        role: profile.role || 'client'
-      },
-      profile: profile
-    });
-  } catch (err) {
-    console.error('Erreur OTP Verify:', err.message);
-    res.status(400).json({ success: false, error: err.message || 'Code OTP invalide ou expiré.' });
-  }
-});
-
-// POST /api/auth/reset-otp/send — Envoi OTP réinitialisation mot de passe (Brevo / Resend)
-app.post('/api/auth/reset-otp/send', async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, error: 'Adresse email requise.' });
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1000;
-
-    resetOtpStore.set(cleanEmail, { code: otpCode, expiresAt });
-
-    const html = buildOtpHtmlEmail(
-      'Réinitialisation de Mot de Passe',
-      otpCode,
-      'Voici votre code sécurisé à 6 chiffres pour réinitialiser le mot de passe de votre compte client JBF :'
-    );
-
-    const sendRes = await sendTransactionalEmail(
-      cleanEmail,
-      `Code de réinitialisation : ${otpCode}`,
-      html
-    );
-
-    console.log(`[Backend Reset OTP] Code envoyé à ${cleanEmail} via ${sendRes.provider}`);
-
-    res.json({
-      success: true,
-      provider: sendRes.provider,
-      message: `Code de réinitialisation envoyé à ${cleanEmail}.`
-    });
-  } catch (err) {
-    console.error('Erreur reset-otp/send:', err.message);
-    res.status(500).json({ success: false, error: err.message || 'Impossible d\'envoyer le code OTP.' });
-  }
-});
-
-// POST /api/auth/reset-password — Réinitialisation par Brevo/Resend OTP
-app.post('/api/auth/reset-password', async (req, res) => {
-  try {
-    const { email, token, newPassword } = req.body;
-    if (!email || !token || !newPassword) {
-      return res.status(400).json({ success: false, error: 'Email, code OTP et nouveau mot de passe requis.' });
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanToken = token.trim();
-
-    const stored = resetOtpStore.get(cleanEmail);
-    let isValid = (stored && stored.code === cleanToken && Date.now() <= stored.expiresAt);
-
-    if (!isValid) {
-      return res.status(400).json({ success: false, error: 'Code OTP incorrect ou expiré.' });
-    }
-
-    resetOtpStore.delete(cleanEmail);
-
-    // Mettre à jour le mot de passe via Supabase Admin si l'utilisateur existe dans auth.users
-    const { data: usersList } = await supabaseAdmin.auth.admin.listUsers();
-    const targetUser = usersList?.users?.find(u => u.email?.toLowerCase() === cleanEmail);
-
-    if (targetUser) {
-      const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(targetUser.id, {
-        password: newPassword
-      });
-      if (updateErr) throw updateErr;
-    }
-
-    res.json({
-      success: true,
-      message: 'Votre mot de passe a été réinitialisé avec succès ! Vous pouvez maintenant vous connecter.'
-    });
-
-  } catch (err) {
-    console.error('Erreur reset-password:', err.message);
-    res.status(400).json({ success: false, error: err.message || 'Erreur lors de la réinitialisation du mot de passe.' });
-  }
-});
-
+// =============================================================
+// 5. MODULE AVIS CLIENTS
 // =============================================================
 // 5. MODULE AVIS CLIENTS
 // =============================================================

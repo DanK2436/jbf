@@ -33,10 +33,12 @@
       add(String(cfg.API_BASE_URL).replace(/\/api\/?$/, '') + '/api');
     }
 
-    const host = window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1') {
-      add('http://localhost:3001/api');
-      add('http://127.0.0.1:3001/api');
+    // Même origine sur Netlify / production (fonctions /api/auth/*). Pas de localhost:3001.
+    if (!isGitHubPagesHost() && origin && window.location && /^https?:$/.test(window.location.protocol)) {
+      const host = window.location.hostname || '';
+      if (host && host !== 'localhost' && host !== '127.0.0.1') {
+        add(origin + '/api');
+      }
     }
 
     return bases;

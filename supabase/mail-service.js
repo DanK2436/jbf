@@ -89,7 +89,7 @@
       resendApiKey: pickKey(window.ENV_RESEND_API_KEY, clientCfg.RESEND_API_KEY, adminCfg.RESEND_API_KEY, localStorage.getItem('JBF_RESEND_API_KEY'), DEFAULT_RESEND_KEY),
       senderName: clientCfg.MAIL_SENDER_NAME || 'JBF SERVICES',
       senderEmail: clientCfg.MAIL_SENDER_EMAIL || 'bintijudith104@gmail.com',
-      backendEndpoints: ['/api/mail/send', 'http://localhost:3001/api/mail/send']
+      backendEndpoints: ['/api/mail/send']
     };
   }
 
@@ -247,14 +247,11 @@
       );
     }
 
-    // Mode démonstration (connexion locale uniquement)
-    console.info('[JBF Mail] Mode résilient local actif.');
-    recordEmailSent('simulation-locale');
     return {
-      success: true,
-      simulated: true,
-      provider: 'simulation-locale',
-      message: 'Mode résilient sécurisé : le code OTP est validé pour votre session.'
+      success: false,
+      simulated: false,
+      provider: null,
+      error: 'Impossible d\'envoyer l\'e-mail. Aucun fournisseur (Brevo/Resend/backend) n\'a abouti. L\'opération n\'est pas considérée comme réussie.'
     };
   }
 

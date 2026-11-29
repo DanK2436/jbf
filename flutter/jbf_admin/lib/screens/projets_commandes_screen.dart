@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../services/auth_service.dart';
 
 class ProjetsCommandesScreen extends StatefulWidget {
   const ProjetsCommandesScreen({super.key});
@@ -38,7 +39,7 @@ class _ProjetsCommandesScreenState extends State<ProjetsCommandesScreen> with Si
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -61,26 +62,14 @@ class _ProjetsCommandesScreenState extends State<ProjetsCommandesScreen> with Si
 
   Future<void> _loadProjectSteps(String missionId) async {
     try {
-      final url = '${AppConfig.apiBaseUrl}/missions/$missionId/etapes';
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (mounted) {
-          setState(() {
-            _projectSteps = (data['etapes'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-          });
-        }
-      }
-    } catch (_) {
-      // Fallback Supabase
       final sbUrl = '${AppConfig.supabaseUrl}/rest/v1/mission_etapes?mission_id=eq.$missionId&order=ordre_etape.asc';
       final res = await http.get(
         Uri.parse(sbUrl),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
-      );
+      ).timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         if (mounted) {
@@ -89,6 +78,8 @@ class _ProjetsCommandesScreenState extends State<ProjetsCommandesScreen> with Si
           });
         }
       }
+    } catch (e) {
+      debugPrint('Erreur chargement étapes projet: $e');
     }
   }
 
@@ -137,18 +128,37 @@ class _ProjetsCommandesScreenState extends State<ProjetsCommandesScreen> with Si
               Navigator.of(ctx).pop();
 
               try {
-                final url = '${AppConfig.apiBaseUrl}/admin/missions/$missionId/etapes';
-                await http.post(
-                  Uri.parse(url),
-                  headers: {'Content-Type': 'application/json'},
+                final res = await http.post(
+                  Uri.parse('${AppConfig.supabaseUrl}/rest/v1/mission_etapes'),
+                  headers: {
+                    'apikey': AppConfig.supabaseAnonKey,
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
+                    'Content-Type': 'application/json',
+                    'Prefer': 'return=minimal',
+                  },
                   body: jsonEncode({
+                    'mission_id': missionId,
                     'titre_etape': titleCtrl.text.trim(),
                     'description': descCtrl.text.trim(),
                     'ordre_etape': int.tryParse(orderCtrl.text) ?? 1,
                   }),
                 );
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Ajout d\'étape impossible (HTTP ${res.statusCode}).'), backgroundColor: AppConfig.dangerRed),
+                    );
+                  }
+                  return;
+                }
                 _loadProjectSteps(missionId);
-              } catch (_) {}
+              } catch (_) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Ajout d\'étape impossible.'), backgroundColor: AppConfig.dangerRed),
+                  );
+                }
+              }
             },
             child: const Text('Ajouter au WBS'),
           ),
@@ -537,8 +547,28 @@ class _ProjetsCommandesScreenState extends State<ProjetsCommandesScreen> with Si
                                   if (!approvedAdmin && doneMembre)
                                     ElevatedButton(
                                       onPressed: () async {
-                                        final url = '${AppConfig.apiBaseUrl}/admin/missions/${_selectedProjectForWBS!['id']}/etapes/${step['id']}/approuver';
-                                        await http.put(Uri.parse(url), headers: {'Content-Type': 'application/json'}, body: jsonEncode({}));
+                                        final res = await http.patch(
+                                          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/mission_etapes?id=eq.${step['id']}'),
+                                          headers: {
+                                            'apikey': AppConfig.supabaseAnonKey,
+                                            'Authorization': AuthService.restHeaders()['Authorization']!,
+                                            'Content-Type': 'application/json',
+                                            'Prefer': 'return=minimal',
+                                          },
+                                          body: jsonEncode({
+                                            'est_approuve_par_admin': true,
+                                            'date_approbation_admin': DateTime.now().toIso8601String(),
+                                            'visible_par_client': true,
+                                          }),
+                                        );
+                                        if (res.statusCode < 200 || res.statusCode >= 300) {
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('Approbation impossible (HTTP ${res.statusCode}).'), backgroundColor: AppConfig.dangerRed),
+                                            );
+                                          }
+                                          return;
+                                        }
                                         _loadProjectSteps(_selectedProjectForWBS!['id']);
                                       },
                                       style: ElevatedButton.styleFrom(backgroundColor: AppConfig.successGreen),

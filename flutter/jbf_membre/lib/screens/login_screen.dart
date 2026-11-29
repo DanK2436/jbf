@@ -55,9 +55,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFEBEBF0),
-      body: Center(
+      body: SafeArea(
+        child: Center(
         child: SingleChildScrollView(
-          padding: EdgeInsets.all(isSmall ? 12.0 : 24.0),
+          padding: EdgeInsets.fromLTRB(isSmall ? 12.0 : 24.0, isSmall ? 12.0 : 24.0, isSmall ? 12.0 : 24.0, (isSmall ? 12.0 : 24.0) + MediaQuery.viewInsetsOf(context).bottom),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 440),
             padding: EdgeInsets.all(isSmall ? 18.0 : 28.0),
@@ -231,6 +232,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

@@ -61,10 +61,10 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
       _configuredEmail = updated;
       _isSaving = false;
       if (updated != null && updated.isNotEmpty) {
-        _statusMessage = 'Email OTP enregistré avec succès : $updated. Les prochaines connexions exigeront un code à 6 chiffres envoyé à cette adresse.';
+        _statusMessage = 'Adresse enregistrée ($updated). Elle ne remplace pas l\'OTP de connexion : l\'administrateur général reçoit toujours le code sur son e-mail Auth.';
         _statusIsSuccess = true;
       } else {
-        _statusMessage = 'Email OTP retiré. La connexion s\'effectuera désormais en accès direct sans code.';
+        _statusMessage = 'Adresse logicielle retirée. L\'OTP de connexion de l\'administrateur général reste obligatoire sur son e-mail Auth.';
         _statusIsSuccess = true;
       }
     });
@@ -98,8 +98,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
     setState(() {
       _isSendingTest = false;
       if (res['success'] == true) {
-        final code = res['code'];
-        _statusMessage = 'Code OTP de test envoyé avec succès à $target (Code actif : $code).';
+        _statusMessage = 'Un e-mail de test a été demandé pour $target. Le code de connexion de l\'administrateur général est envoyé par le serveur JBF (Brevo / Resend) à l\'e-mail du compte.';
         _statusIsSuccess = true;
       } else {
         _statusMessage = res['error'] ?? 'Échec de l\'envoi du code test.';
@@ -119,9 +118,9 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Désactiver la protection OTP'),
+        title: const Text('Retirer l\'adresse de test'),
         content: const Text(
-          'Voulez-vous retirer l\'email OTP ? L\'administrateur principal pourra alors se connecter sans code de sécurité (accès direct avec mot de passe seul).',
+          'Cette action retire uniquement l\'adresse de test enregistrée dans le logiciel. Elle ne désactive pas l\'OTP de connexion de l\'administrateur général, envoyé par le serveur JBF (Brevo / Resend).',
         ),
         actions: [
           TextButton(
@@ -144,7 +143,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Protection OTP désactivée. Connexion directe réactivée.'),
+          content: Text('Adresse de test retirée. L\'OTP de connexion de l\'administrateur général reste obligatoire.'),
           backgroundColor: Colors.orange,
         ),
       );
@@ -159,8 +158,12 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
 
     final hasOtp = _configuredEmail != null && _configuredEmail!.isNotEmpty;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24.0),
+    final isSmall = MediaQuery.sizeOf(context).width < 450;
+    final pad = isSmall ? 16.0 : 24.0;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+      padding: EdgeInsets.all(pad),
       child: Center(
         child: Container(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -201,19 +204,17 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            hasOtp ? 'Protection OTP Active' : 'OTP Non Configuré (Accès Direct)',
+                          const Text(
+                            'OTP de connexion obligatoire (admin général)',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
-                              color: hasOtp ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                              color: Color(0xFF15803D),
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            hasOtp
-                                ? 'Les codes de connexion de l\'administrateur principal sont envoyés à $_configuredEmail'
-                                : 'Première connexion : aucun code n\'est exigé. Dès que vous enregistrez un email, l\'OTP s\'active.',
+                            'Seul l\'administrateur général doit valider un code OTP après le mot de passe. Le code est envoyé à son e-mail Auth par le serveur JBF (Brevo / Resend), et cette étape ne peut pas être désactivée ici. Un sous-admin n\'est pas soumis à l\'OTP.',
                             style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
                           ),
                         ],
@@ -244,12 +245,12 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Email de Réception des Codes OTP (Admin Principal)',
+                      'Adresse de test (optionnelle, n\'affecte pas la connexion)',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppConfig.blackText),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Renseignez ici l\'adresse email où l\'administrateur principal recevra son code de vérification à 6 chiffres lors de chaque connexion au logiciel.',
+                      'Cette adresse sert uniquement aux envois de test depuis cet écran. L\'OTP de connexion de l\'administrateur général part toujours vers l\'e-mail de son compte Auth.',
                       style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
                     ),
                     const SizedBox(height: 20),
@@ -342,7 +343,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
                           TextButton.icon(
                             onPressed: _handleDisableOtp,
                             icon: const Icon(Icons.remove_circle_outline, color: AppConfig.dangerRed),
-                            label: const Text('Désactiver l\'OTP', style: TextStyle(color: AppConfig.dangerRed)),
+                            label: const Text('Retirer l\'adresse de test', style: TextStyle(color: AppConfig.dangerRed)),
                             style: TextButton.styleFrom(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                             ),
@@ -366,35 +367,37 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: const [
+                    const Row(
+                      children: [
                         Icon(Icons.info_outline, color: AppConfig.brandPinkDark, size: 20),
                         SizedBox(width: 8),
-                        Text(
-                          'Règles de fonctionnement de l\'authentification JBF',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        Expanded(
+                          child: Text(
+                            'Règles de fonctionnement de l\'authentification JBF',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
                     _buildRuleItem(
-                      '1. Membres & Collaborateurs de terrain :',
-                      'L\'OTP est totalement retiré. Ils se connectent directement avec leur matricule et mot de passe.',
+                      '1. Administrateur général :',
+                      'Après le mot de passe Auth, un code OTP est toujours exigé. Il est envoyé à l\'e-mail du compte par le serveur JBF (Brevo / Resend). Cette étape ne peut pas être désactivée depuis cet écran.',
                     ),
                     const SizedBox(height: 8),
                     _buildRuleItem(
-                      '2. Administrateur Principal (Première Connexion) :',
-                      'Si aucun email n\'a été ajouté dans ce panneau, le logiciel ne demande aucun OTP et permet un accès immédiat.',
+                      '2. Sous-administrateur :',
+                      'Un sous-admin n\'est pas soumis à la vérification OTP. Il entre après un mot de passe Auth valide, avec le bon rôle.',
                     ),
                     const SizedBox(height: 8),
                     _buildRuleItem(
-                      '3. Activation de l\'OTP :',
-                      'Dès qu\'un email est enregistré dans ce panneau (pas sur l\'écran de connexion), chaque connexion future exigera la saisie d\'un code à 6 chiffres envoyé à cette adresse.',
+                      '3. Adresse de test ci-dessus :',
+                      'Elle n\'a aucun effet sur la connexion. Les codes de connexion ne partent pas vers une boîte choisie ici.',
                     ),
                     const SizedBox(height: 8),
                     _buildRuleItem(
-                      '4. Modification en direct :',
-                      'Vous pouvez changer cette adresse email ici à tout moment pour rediriger la réception des codes.',
+                      '4. Membres et clients :',
+                      'Leurs flux de connexion ne sont pas modifiés par cet écran.',
                     ),
                   ],
                 ),
@@ -402,6 +405,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

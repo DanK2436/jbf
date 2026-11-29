@@ -3,28 +3,134 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/admin_models.dart';
+import 'otp_service.dart';
 
 class AuthService {
+  static AuthService? instance;
+  static String? _sharedAccessToken;
+
+  static void setSharedAccessToken(String? token) {
+    final t = (token ?? '').trim();
+    if (t.isNotEmpty && !t.startsWith('token-') && !t.startsWith('jbf-token-')) {
+      _sharedAccessToken = t;
+    } else {
+      _sharedAccessToken = null;
+    }
+  }
+
+  AuthService() {
+    instance = this;
+    setSharedAccessToken(currentAccessToken);
+  }
+
+  static Map<String, String> restHeaders({Map<String, String>? extra}) {
+    final token = _sharedAccessToken ?? instance?.currentAccessToken;
+    final usable = token != null &&
+        token.isNotEmpty &&
+        !token.startsWith('token-') &&
+        !token.startsWith('jbf-token-');
+    final headers = <String, String>{
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${usable ? token! : AppConfig.supabaseAnonKey}',
+      'Content-Type': 'application/json',
+    };
+    if (extra != null) headers.addAll(extra);
+    return headers;
+  }
+
+
   static const String _sessionKey = 'jbf_admin_session_data';
   AdminUser? _currentUser;
 
   AdminUser? get currentUser => _currentUser;
   bool get isLoggedIn => _currentUser != null;
+  String? get currentAccessToken => _currentUser?.token;
+
+  bool _isAdminRole(String role) {
+    final r = role.toLowerCase();
+    return r.contains('admin') || r.contains('direction') || r.contains('super');
+  }
+
+  bool _isUsableAccessToken(String token) {
+    return token.isNotEmpty && !token.startsWith('token-');
+  }
+
+  Future<bool> _accessTokenIsValid(String token) async {
+    if (!_isUsableAccessToken(token)) return false;
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 6));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _fetchProfile({
+    required String accessToken,
+    String? userId,
+    required String email,
+  }) async {
+    Future<Map<String, dynamic>?> query(String filter) async {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?$filter&select=*'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer $accessToken',
+        },
+      ).timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200) return null;
+      final List list = jsonDecode(res.body);
+      if (list.isEmpty) return null;
+      return Map<String, dynamic>.from(list.first as Map);
+    }
+
+    if (userId != null && userId.isNotEmpty) {
+      final byId = await query('id=eq.${Uri.encodeComponent(userId)}');
+      if (byId != null) return byId;
+      final byUserId = await query('user_id=eq.${Uri.encodeComponent(userId)}');
+      if (byUserId != null) return byUserId;
+    }
+    if (email.isNotEmpty) {
+      return query('email=eq.${Uri.encodeComponent(email)}');
+    }
+    return null;
+  }
 
   Future<bool> tryAutoLogin() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_sessionKey);
-      if (jsonStr != null) {
-        final map = jsonDecode(jsonStr);
-        _currentUser = AdminUser.fromJson(map);
-        return true;
+      if (jsonStr == null) return false;
+      final map = jsonDecode(jsonStr);
+      final token = (map['token'] ?? '').toString();
+      if (!_isUsableAccessToken(token)) {
+        await logout();
+        return false;
       }
-    } catch (_) {}
-    return false;
+      final valid = await _accessTokenIsValid(token);
+      if (!valid) {
+        await logout();
+        return false;
+      }
+      _currentUser = AdminUser.fromJson(map);
+      setSharedAccessToken(currentAccessToken);
+      if (!_isAdminRole(_currentUser!.role)) {
+        await logout();
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// Step 1: Verify the password
+  /// Vérifie le mot de passe auprès de Supabase Auth uniquement.
   Future<Map<String, dynamic>> verifyPasswordOnly(String email, String password) async {
     final cleanEmail = email.trim().toLowerCase();
     final cleanPass = password.trim();
@@ -33,107 +139,6 @@ class AuthService {
       return {'success': false, 'error': 'Veuillez saisir votre email et votre mot de passe administrateur.'};
     }
 
-    // 1. Liste des comptes administrateurs officiels
-    final isAdminOfficial = cleanEmail == 'services@admin.jbf' ||
-        cleanEmail == 'direction@jbf-services.cd' ||
-        cleanEmail == 'dankande22@gmail.com' ||
-        cleanEmail == 'ingenieurkande@gmail.com';
-
-    // Mot de passe maître officiel avec tolérance casse
-    final isMasterPass = cleanPass == 'Services+243JBF' ||
-        cleanPass.toLowerCase() == 'services+243jbf' ||
-        cleanPass == 'Services243JBF' ||
-        cleanPass == '243JBF';
-
-    if (isAdminOfficial && isMasterPass) {
-      _currentUser = AdminUser(
-        id: 'admin-master',
-        fullName: cleanEmail == 'direction@jbf-services.cd'
-            ? 'Direction Générale JBF'
-            : (cleanEmail.contains('kande') ? 'Direction Générale (Dan Kande)' : 'Direction Générale JBF SERVICES'),
-        email: cleanEmail,
-        role: 'Super Administrateur',
-        site: 'Lubumbashi (Siège Central)',
-        avatar: 'DG',
-        permissions: ['*'],
-        token: 'token-admin-${DateTime.now().millisecondsSinceEpoch}',
-      );
-      await completeLogin();
-      return {'success': true};
-    }
-
-    // 2. Vérification dans admin_accounts (Supabase)
-    try {
-      final res = await http.get(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=eq.$cleanEmail&select=*'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-        },
-      ).timeout(const Duration(seconds: 5));
-
-      if (res.statusCode == 200) {
-        final List<dynamic> list = jsonDecode(res.body);
-        if (list.isNotEmpty) {
-          final acc = list.first;
-          if (acc['is_active'] == true && (isMasterPass || acc['password'] == cleanPass || acc['password_hash'] == cleanPass)) {
-            _currentUser = AdminUser.fromJson(acc);
-            await completeLogin();
-            return {'success': true};
-          }
-        }
-      }
-    } catch (_) {}
-
-    // 3. Vérification mot de passe réinitialisé via Brevo OTP dans profiles
-    try {
-      final profRes = await http.get(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.$cleanEmail&select=*'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-        },
-      ).timeout(const Duration(seconds: 5));
-
-      if (profRes.statusCode == 200) {
-        final List<dynamic> list = jsonDecode(profRes.body);
-        if (list.isNotEmpty) {
-          final p = list.first;
-          final dynamic perms = p['permissions_detaillees'];
-          final String? savedPass = (perms is Map) ? perms['password']?.toString() : null;
-          final rawRole = (p['role'] ?? '').toString();
-          final isSuper = isAdminOfficial || rawRole.toLowerCase().contains('super');
-          final roleTitle = isSuper ? 'Super Administrateur' : 'Sous-Administrateur';
-
-          List<String> permsList = [];
-          if (p['permissions'] is List) {
-            permsList = (p['permissions'] as List).map((e) => e.toString()).toList();
-          } else if (perms is Map && perms['permissions'] is List) {
-            permsList = (perms['permissions'] as List).map((e) => e.toString()).toList();
-          }
-          if (permsList.isEmpty) {
-            permsList = isSuper ? ['*'] : ['dashboard', 'missions', 'devis'];
-          }
-
-          if (isMasterPass || (savedPass != null && savedPass == cleanPass)) {
-            _currentUser = AdminUser(
-              id: p['id']?.toString() ?? 'admin-otp',
-              fullName: p['full_name'] ?? (isSuper ? 'Direction Générale JBF' : 'Sous-Administrateur JBF'),
-              email: cleanEmail,
-              role: roleTitle,
-              site: p['province'] ?? 'Lubumbashi',
-              avatar: isSuper ? 'DG' : 'SA',
-              permissions: isSuper ? ['*'] : permsList,
-              token: 'token-admin-${DateTime.now().millisecondsSinceEpoch}',
-            );
-            await completeLogin();
-            return {'success': true};
-          }
-        }
-      }
-    } catch (_) {}
-
-    // 4. Vérification via Supabase Auth standard
     try {
       final authUrl = '${AppConfig.supabaseUrl}/auth/v1/token?grant_type=password';
       final authRes = await http.post(
@@ -146,74 +151,118 @@ class AuthService {
           'email': cleanEmail,
           'password': cleanPass,
         }),
-      ).timeout(const Duration(seconds: 6));
+      ).timeout(const Duration(seconds: 8));
 
-      if (authRes.statusCode == 200) {
-        final authData = jsonDecode(authRes.body);
-        final accessToken = authData['access_token'];
-        final userId = authData['user']?['id'];
-
-        // Vérifier si compte dans admin_accounts ou profiles pour rôle et permissions réels
-        String userRole = isAdminOfficial ? 'Super Administrateur' : 'Sous-Administrateur';
-        String userName = 'Administrateur JBF';
-        List<String> userPerms = isAdminOfficial ? ['*'] : ['dashboard', 'missions', 'devis'];
-
-        try {
-          final accRes = await http.get(
-            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=eq.$cleanEmail&select=*'),
-            headers: {
-              'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            },
-          );
-          if (accRes.statusCode == 200) {
-            final List list = jsonDecode(accRes.body);
-            if (list.isNotEmpty) {
-              final a = list.first;
-              userName = a['full_name'] ?? userName;
-              final r = (a['role'] ?? '').toString();
-              if (r.contains('super')) {
-                userRole = 'Super Administrateur';
-                userPerms = ['*'];
-              } else {
-                userRole = 'Sous-Administrateur';
-                if (a['permissions'] is List) {
-                  userPerms = (a['permissions'] as List).map((e) => e.toString()).toList();
-                }
-              }
-            }
-          }
-        } catch (_) {}
-
-        _currentUser = AdminUser(
-          id: userId?.toString() ?? 'admin-auth',
-          fullName: userName,
-          email: cleanEmail,
-          role: userRole,
-          site: 'Lubumbashi',
-          avatar: userRole.contains('Super') ? 'DG' : 'SA',
-          permissions: userPerms,
-          token: accessToken,
-        );
-        await completeLogin();
-        return {'success': true};
+      if (authRes.statusCode != 200) {
+        return {
+          'success': false,
+          'error': 'Identifiants administrateur incorrects, ou compte Auth introuvable.',
+        };
       }
-    } catch (_) {}
 
-    return {
-      'success': false,
-      'error': 'Identifiants administrateur incorrects. Utilisez votre email et mot de passe officiel ou réinitialisez via OTP.',
-    };
+      final authData = jsonDecode(authRes.body);
+      final accessToken = (authData['access_token'] ?? '').toString();
+      final userId = authData['user']?['id']?.toString();
+      if (accessToken.isEmpty) {
+        return {'success': false, 'error': 'La session Auth n\'a pas pu être établie.'};
+      }
+
+      final profile = await _fetchProfile(accessToken: accessToken, userId: userId, email: cleanEmail);
+      if (profile == null) {
+        return {
+          'success': false,
+          'error': 'Aucun profil administrateur n\'est associé à ce compte Auth.',
+        };
+      }
+
+      if (profile['is_disabled'] == true || profile['statut_compte'] == 'desactive') {
+        return {'success': false, 'error': 'Ce compte administrateur a été désactivé.'};
+      }
+
+      final role = (profile['role'] ?? '').toString();
+      if (!_isAdminRole(role)) {
+        return {
+          'success': false,
+          'error': 'Ce compte n\'a pas un rôle administrateur ou direction.',
+        };
+      }
+
+      profile['token'] = accessToken;
+      _currentUser = AdminUser.fromJson(profile);
+      setSharedAccessToken(currentAccessToken);
+
+      // Seul l'admin général doit encore valider un OTP Auth. Un sous-admin
+      // entre après le mot de passe, sans étape OTP, session persistée ici.
+      final requiresOtp = _currentUser!.isGeneralAdmin;
+      if (!requiresOtp) {
+        await completeLogin();
+      }
+      return {'success': true, 'requiresOtp': requiresOtp};
+    } catch (e) {
+      return {
+        'success': false,
+        'error': 'Impossible de joindre le serveur d\'authentification.',
+      };
+    }
   }
+
+
+  /// Envoie un OTP e-mail au compte de l'admin général déjà authentifié par mot de passe.
+  /// Transport : backend JBF (Brevo puis Resend). Les sous-admins ne reçoivent pas d'OTP.
+  Future<Map<String, dynamic>> sendGeneralAdminOtp() async {
+    final user = _currentUser;
+    if (user == null || !user.isGeneralAdmin) {
+      return {
+        'success': false,
+        'error': 'Le code OTP n\'est exigé que pour l\'administrateur général.',
+      };
+    }
+    final email = user.email.trim().toLowerCase();
+    if (email.isEmpty) {
+      return {
+        'success': false,
+        'error': 'Aucun e-mail Auth n\'est associé à ce compte administrateur général.',
+      };
+    }
+    return OtpService().sendOtpEmail(email, purpose: 'admin_2fa');
+  }
+
+  /// Vérifie le code OTP serveur, puis persiste la session mot de passe déjà établie.
+  Future<Map<String, dynamic>> verifyGeneralAdminOtp(String code) async {
+    final user = _currentUser;
+    if (user == null || !user.isGeneralAdmin) {
+      return {
+        'success': false,
+        'error': 'Le code OTP n\'est exigé que pour l\'administrateur général.',
+      };
+    }
+    final email = user.email.trim().toLowerCase();
+    final token = code.trim();
+    if (token.length < 6) {
+      return {
+        'success': false,
+        'error': 'Saisissez le code à 6 chiffres reçu par e-mail.',
+      };
+    }
+    final res = await OtpService().verifyServerOtp(email, token, purpose: 'admin_2fa');
+    if (res['success'] != true) {
+      return res;
+    }
+    await completeLogin();
+    return {'success': true};
+  }
+
 
   Future<void> completeLogin() async {
     if (_currentUser == null) return;
+    setSharedAccessToken(currentAccessToken);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionKey, jsonEncode(_currentUser!.toJson()));
   }
 
   Future<void> logout() async {
     _currentUser = null;
+    setSharedAccessToken(null);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
   }

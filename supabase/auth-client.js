@@ -10,7 +10,6 @@
     let SUPABASE_URL = window.ENV_SUPABASE_URL || 'https://dvzwqxcaiagczyonrhsg.supabase.co';
     let SUPABASE_ANON_KEY = window.ENV_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o';
     const ADMIN_STRICT_EMAIL = 'services@admin.jbf';
-    const API_BASE_URL = 'http://localhost:3001/api';
 
     let _supabase = null;
 
@@ -18,7 +17,8 @@
         if (_supabase) return _supabase;
         if (!SUPABASE_ANON_KEY) {
             try {
-                const endpoints = ['/api/config', 'http://localhost:3001/api/config', 'http://127.0.0.1:8080/api/config'];
+                const endpoints = [];
+                if (window.ENV_API_BASE_URL) endpoints.push(String(window.ENV_API_BASE_URL).replace(/\/+$/, '') + '/config');
                 for (const ep of endpoints) {
                     try {
                         const res = await fetch(ep);
@@ -66,61 +66,34 @@
             return getSupabase();
         },
 
-        // Envoi OTP via API Brevo / Resend (et non via Supabase)
+        // OTP e-mail via le backend JBF (Brevo puis Resend). Pas le mailer Supabase.
         async sendOtp(email) {
             const cleanEmail = email.trim().toLowerCase();
-            const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-
-            sessionStorage.setItem('JBF_AUTH_OTP_' + cleanEmail, JSON.stringify({
-                code: otpCode,
-                expiresAt: Date.now() + 10 * 60 * 1000
-            }));
-
-            // Envoi exclusif via Brevo et Resend (JBFMailService)
-            if (window.JBFMailService) {
-                const res = await window.JBFMailService.sendClientLoginOtp(cleanEmail, otpCode);
-                console.log(`[JBFAuth] OTP (${otpCode}) transmis via Brevo / Resend :`, res);
-                return res;
-            }
-
-            return { success: true, simulated: true, provider: 'local' };
+            if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
+            await window.JBFOtpApi.send({ email: cleanEmail, purpose: 'login' });
+            return { success: true, provider: 'jbf-backend' };
         },
 
-        // Vérification OTP locale sécurisée (sans dépendre de Supabase Auth)
         async verifyOtp(email, token, targetSpace) {
+            if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
             const cleanEmail = email.trim().toLowerCase();
-            const inputToken = token.trim();
-
-            const stored = sessionStorage.getItem('JBF_AUTH_OTP_' + cleanEmail) ||
-                           sessionStorage.getItem('JBF_EMAIL_OTP_' + cleanEmail) ||
-                           sessionStorage.getItem('JBF_REG_OTP_' + cleanEmail);
-
-            let isValid = false;
-            if (stored) {
-                try {
-                    const parsed = JSON.parse(stored);
-                    if (parsed.code === inputToken && Date.now() <= parsed.expiresAt) {
-                        isValid = true;
-                    }
-                } catch(e) {}
-            }
-
-            if (!isValid) {
-                throw new Error('Code OTP incorrect ou expiré. Veuillez vérifier votre boîte mail.');
-            }
-
-            // Génération de la session pour l'espace ciblé
-            const user = {
-                id: 'usr_' + Date.now().toString().slice(-6),
+            const result = await window.JBFOtpApi.verify({
                 email: cleanEmail,
-                role: targetSpace || 'client'
-            };
-            const session = {
-                access_token: 'jbf_session_' + Date.now(),
-                user: user
-            };
-
-            return await this.handlePostLogin(user, session, targetSpace);
+                token: token.trim(),
+                purpose: 'login'
+            });
+            if (!result || !result.session || !result.session.access_token || !result.user) {
+                throw new Error((result && result.error) || 'Code OTP incorrect ou expiré.');
+            }
+            await initAuthSupabase();
+            const client = getSupabase();
+            if (client && result.session.refresh_token) {
+                await client.auth.setSession({
+                    access_token: result.session.access_token,
+                    refresh_token: result.session.refresh_token
+                });
+            }
+            return await this.handlePostLogin(result.user, result.session, targetSpace);
         },
 
         async loginWithPassword(email, password, targetSpace) {
@@ -169,10 +142,6 @@
                 console.warn('[JBF Auth] Impossible de charger le profil Supabase:', err);
             }
 
-            if (user.email === ADMIN_STRICT_EMAIL) {
-                role = 'admin';
-            }
-
             if (targetSpace === 'admin') {
                 const emailLower = (user.email || '').toLowerCase();
                 let adminAccount = null;
@@ -187,7 +156,7 @@
 
                 const roleNorm = String(role || '').toLowerCase();
                 const metaRole = String(user.user_metadata?.role || '').toLowerCase();
-                const isSuper = emailLower === ADMIN_STRICT_EMAIL;
+                const isSuper = roleNorm.includes('super') || roleNorm.includes('direction') || roleNorm === 'admin' || roleNorm.includes('général') || roleNorm.includes('general') || roleNorm.includes('administrateur');
                 const isSubAdmin = adminAccount?.is_active !== false && (
                     roleNorm === 'admin' || roleNorm === 'sous_admin' || roleNorm === 'super_admin' ||
                     metaRole === 'sous_admin' || metaRole === 'super_admin' || adminAccount
@@ -290,14 +259,10 @@
         },
 
         async sendPasswordReset(email, options = {}) {
-            const client = getSupabase();
-            if (!client) throw new Error('Supabase SDK indisponible');
-            const cleanEmail = email.trim().toLowerCase();
-            const redirectTo = options.redirectTo || (window.location.origin + '/JBF%20Client/auth/forgot-password.html');
-
-            const { data, error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
-            if (error) throw error;
-            return data;
+            const cleanEmail = (email || '').trim().toLowerCase();
+            if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
+            await window.JBFOtpApi.sendReset(cleanEmail);
+            return { success: true };
         },
 
         async updatePassword(newPassword) {
