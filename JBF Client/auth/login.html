@@ -612,9 +612,11 @@
   }
 
   function getAuthClient() {
-    const url = window.JBF_CLIENT_CONFIG?.SUPABASE_URL;
-    const key = window.JBF_CLIENT_CONFIG?.SUPABASE_ANON_KEY;
-    if (!window.supabase || !url || !key) return null;
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') return null;
+    const cfg = window.JBF_CLIENT_CONFIG || (typeof JBF_CLIENT_CONFIG !== 'undefined' ? JBF_CLIENT_CONFIG : null);
+    const url = cfg && cfg.SUPABASE_URL;
+    const key = cfg && cfg.SUPABASE_ANON_KEY;
+    if (!url || !key) return null;
     return window.supabase.createClient(url, key);
   }
 

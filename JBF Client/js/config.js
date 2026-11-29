@@ -22,6 +22,9 @@ const JBF_CLIENT_CONFIG = {
   DEFAULT_CLIENT: null
 };
 
+// const n'est pas une propriété de window : les pages lisent window.JBF_CLIENT_CONFIG.
+window.JBF_CLIENT_CONFIG = JBF_CLIENT_CONFIG;
+
 (async function loadClientConfig() {
   if (JBF_CLIENT_CONFIG.SUPABASE_ANON_KEY) return;
   try {
