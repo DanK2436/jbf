@@ -28,6 +28,7 @@
       <li><a href="${root}services.html" class="nav-link ${isActive('services.html') ? 'active' : ''}">Services</a></li>
       <li><a href="${root}gallery.html"  class="nav-link ${isActive('gallery.html') ? 'active' : ''}">Galerie</a></li>
       <li><a href="${root}avis.html"     class="nav-link ${isActive('avis.html') ? 'active' : ''}">Avis Clients</a></li>
+      <li><a href="${root}recrutement.html" class="nav-link ${isActive('recrutement.html') ? 'active' : ''}">Carrières</a></li>
       <li><a href="${root}blog.html"     class="nav-link ${isActive('blog.html') ? 'active' : ''}">Actualités</a></li>
       <li><a href="${root}faq.html"      class="nav-link ${isActive('faq.html') ? 'active' : ''}">FAQ</a></li>
       <li><a href="${root}about.html"    class="nav-link ${isActive('about.html') ? 'active' : ''}">À Propos</a></li>
@@ -66,6 +67,7 @@
           <li><a href="${root ? root : ''}../JBF Client/service-client.html">Service Client &amp; WhatsApp</a></li>
           <li><a href="${root}gallery.html">Galerie Chantiers</a></li>
           <li><a href="${root}avis.html">Avis Clients</a></li>
+          <li><a href="${root}recrutement.html">Recrutement &amp; Carrières</a></li>
           <li><a href="${root}blog.html">Actualités</a></li>
           <li><a href="${root}faq.html">FAQ</a></li>
           <li><a href="${root}about.html">À Propos</a></li>
@@ -157,5 +159,31 @@
     if (nav) {
       window.addEventListener('scroll', () => nav.classList.toggle('scrolled', window.scrollY > 60));
     }
+
+    if (typeof window.jbfApplyCmsNavVisibility === 'function') {
+      window.jbfApplyCmsNavVisibility(window.JBF_CMS_CONFIG);
+    }
   });
+
+  window.jbfApplyCmsNavVisibility = function (configMap) {
+    const map = configMap || window.JBF_CMS_CONFIG || {};
+    const rules = [
+      { href: 'services.html', keys: ['section_15_services'] },
+      { href: 'gallery.html', keys: ['section_galerie_photos'] },
+      { href: 'avis.html', keys: ['section_temoignages_avis'] },
+      { href: 'blog.html', keys: ['section_actualites_blog'] },
+      { href: 'recrutement.html', keys: ['recrutement_actif', 'page_carrieres_active'] },
+    ];
+    const isOff = (key) => map[key] === 'false' || map[key] === false;
+    rules.forEach((rule) => {
+      if (!rule.keys.some(isOff)) return;
+      document.querySelectorAll('a[href*="' + rule.href + '"]').forEach((link) => {
+        link.setAttribute('data-cms-disabled', 'true');
+        link.setAttribute('aria-disabled', 'true');
+        link.tabIndex = -1;
+        const item = link.closest('li') || link;
+        item.style.display = 'none';
+      });
+    });
+  };
 })();

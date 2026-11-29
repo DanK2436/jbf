@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'auth_service.dart';
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
@@ -24,12 +25,36 @@ class SupabaseService {
   SupabaseService._internal();
 
   static const String _baseUrl = '${AppConfig.supabaseUrl}/rest/v1';
-  static const Map<String, String> _headers = {
-    'apikey': AppConfig.supabaseAnonKey,
-    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-    'Content-Type': 'application/json',
-    'Prefer': 'return=representation',
-  };
+  Map<String, String> get _headers => AuthService.restHeaders();
+
+  Future<bool> _profileEmailExists(String email) async {
+    try {
+      final res = await http.get(
+        Uri.parse('$_baseUrl/profiles?email=ilike.${Uri.encodeComponent(email)}&select=id'),
+        headers: _headers,
+      ).timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200) return false;
+      final decoded = jsonDecode(res.body);
+      return decoded is List && decoded.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _authSignupLooksExisting(int status, dynamic body) {
+    if (body is Map) {
+      final identities = body['user']?['identities'] ?? body['identities'];
+      if (identities is List && identities.isEmpty && (body['user']?['id'] != null || body['id'] != null)) {
+        return true;
+      }
+      final msg = (body['msg'] ?? body['error_description'] ?? body['error'] ?? body['message'] ?? '').toString().toLowerCase();
+      if (msg.contains('already') || msg.contains('registered') || msg.contains('déjà') || msg.contains('exists')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
 
   // -------------------------------------------------------------
   // DEMANDES DE DEVIS
@@ -350,12 +375,14 @@ class SupabaseService {
   }
 
   Future<bool> createMembre(MembreItem m, {String? password}) async {
-    final cleanPass = (password ?? m.password ?? 'JBF2026!').trim();
+    final cleanPass = (password ?? m.password ?? '').trim();
+    if (cleanPass.isEmpty) return false;
     final cleanEmail = m.email.trim().toLowerCase();
     final cleanNom = m.nom.trim();
 
-    // 1. Supabase Auth signup silencieux avec récupération d'UUID réel
-    String userId = _generateUuidV4();
+    if (await _profileEmailExists(cleanEmail)) return false;
+
+    String? userId;
     try {
       final authRes = await http.post(
         Uri.parse('${AppConfig.supabaseUrl}/auth/v1/signup'),
@@ -368,16 +395,19 @@ class SupabaseService {
           'password': cleanPass,
           'data': {'full_name': cleanNom, 'role': 'membre'}
         }),
-      ).timeout(const Duration(seconds: 5));
-
-      if (authRes.statusCode == 200 || authRes.statusCode == 201) {
-        final authJson = jsonDecode(authRes.body);
-        final returnedId = authJson['user']?['id'] ?? authJson['id'];
-        if (returnedId != null && returnedId.toString().isNotEmpty) {
-          userId = returnedId.toString();
-        }
+      ).timeout(const Duration(seconds: 8));
+      dynamic authJson;
+      try { authJson = jsonDecode(authRes.body); } catch (_) { authJson = {}; }
+      if (_authSignupLooksExisting(authRes.statusCode, authJson)) return false;
+      if (authRes.statusCode != 200 && authRes.statusCode != 201) return false;
+      final returnedId = authJson is Map ? (authJson['user']?['id'] ?? authJson['id']) : null;
+      if (returnedId != null && returnedId.toString().isNotEmpty) {
+        userId = returnedId.toString();
       }
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
+    if (userId == null) return false;
 
     // 2. Profil dans table profiles
     try {
@@ -409,9 +439,7 @@ class SupabaseService {
           'statut_compte': 'actif',
           'is_disabled': false,
           'is_verified': true,
-          'password': cleanPass,
           'permissions_detaillees': {
-            'password': cleanPass,
             'role_service': m.poste.trim(),
             'service_assigne': m.sectionNom.trim(),
             'all': false,
@@ -468,7 +496,6 @@ class SupabaseService {
       if (cleanPass != null && cleanPass.isNotEmpty) {
         body['password'] = cleanPass;
         body['permissions_detaillees'] = {
-          'password': cleanPass,
           'role_service': m.poste.trim(),
           'service_assigne': m.sectionNom.trim(),
           'all': false,
@@ -538,12 +565,14 @@ class SupabaseService {
   }
 
   Future<bool> createSousAdmin(SousAdminItem sa, {String? password}) async {
-    final cleanPass = (password ?? sa.password ?? 'Services+243JBF').trim();
+    final cleanPass = (password ?? sa.password ?? '').trim();
+    if (cleanPass.isEmpty) return false;
     final cleanEmail = sa.email.trim().toLowerCase();
     final cleanNom = sa.fullName.trim();
 
-    // 1. Supabase Auth signup silencieux avec récupération d'UUID réel
-    String userId = _generateUuidV4();
+    if (await _profileEmailExists(cleanEmail)) return false;
+
+    String? userId;
     try {
       final authRes = await http.post(
         Uri.parse('${AppConfig.supabaseUrl}/auth/v1/signup'),
@@ -556,23 +585,26 @@ class SupabaseService {
           'password': cleanPass,
           'data': {'full_name': cleanNom, 'role': 'sous_admin'}
         }),
-      ).timeout(const Duration(seconds: 5));
-
-      if (authRes.statusCode == 200 || authRes.statusCode == 201) {
-        final authJson = jsonDecode(authRes.body);
-        final returnedId = authJson['user']?['id'] ?? authJson['id'];
-        if (returnedId != null && returnedId.toString().isNotEmpty) {
-          userId = returnedId.toString();
-        }
+      ).timeout(const Duration(seconds: 8));
+      dynamic authJson;
+      try { authJson = jsonDecode(authRes.body); } catch (_) { authJson = {}; }
+      if (_authSignupLooksExisting(authRes.statusCode, authJson)) return false;
+      if (authRes.statusCode != 200 && authRes.statusCode != 201) return false;
+      final returnedId = authJson is Map ? (authJson['user']?['id'] ?? authJson['id']) : null;
+      if (returnedId != null && returnedId.toString().isNotEmpty) {
+        userId = returnedId.toString();
       }
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
+    if (userId == null) return false;
 
     try {
       final res = await http.post(
         Uri.parse('$_baseUrl/admin_accounts'),
         headers: {
           ..._headers,
-          'Prefer': 'resolution=merge-duplicates,return=minimal',
+          'Prefer': 'return=minimal',
         },
         body: jsonEncode({
           'id': userId,
@@ -580,7 +612,6 @@ class SupabaseService {
           'email': cleanEmail,
           'role': 'sous_admin',
           'permissions': sa.permissions,
-          'password': cleanPass,
           'is_active': true,
           'created_at': DateTime.now().toIso8601String(),
           'updated_at': DateTime.now().toIso8601String(),
@@ -611,10 +642,8 @@ class SupabaseService {
             'statut': 'actif',
             'is_disabled': false,
             'is_verified': true,
-            'password': cleanPass,
             'permissions_detaillees': {
               'permissions': sa.permissions,
-              'password': cleanPass,
               'all': false,
             },
             'created_at': DateTime.now().toIso8601String(),
@@ -684,7 +713,6 @@ class SupabaseService {
         if (cleanPass != null && cleanPass.isNotEmpty) {
           profileBody['password'] = cleanPass;
           profileBody['permissions_detaillees'] = {
-            'password': cleanPass,
             'permissions': sa.permissions,
             'all': false,
           };

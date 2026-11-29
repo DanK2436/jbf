@@ -627,7 +627,7 @@
   <main class="recrutement-container">
 
     <!-- BANNIÈRE EN CAS DE SUSPENSION PAR L'ADMIN -->
-    <div id="closedBanner" style="display: none; background: #FFFFFF; border-radius: 16px; padding: 50px 30px; text-align: center; border: 1px solid var(--card-border); box-shadow: 0 10px 30px rgba(0,0,0,0.05); margin-bottom: 30px;">
+    <div id="closedBanner" data-cms-section="page_carrieres_closed" style="display: none; background: #FFFFFF; border-radius: 16px; padding: 50px 30px; text-align: center; border: 1px solid var(--card-border); box-shadow: 0 10px 30px rgba(0,0,0,0.05); margin-bottom: 30px;">
       <div style="width: 70px; height: 70px; border-radius: 50%; background: #FEE2E2; color: #DC2626; display: flex; align-items: center; justify-content: center; font-size: 2rem; margin: 0 auto 20px;">
         <i class="bi bi-pause-circle"></i>
       </div>
@@ -769,7 +769,7 @@
         </div>
 
         <!-- FORMULAIRE DE SOUMISSION -->
-        <form id="modalJobForm">
+        <form id="modalJobForm" data-cms-section="page_carrieres_active">
           
           <div style="font-size: 0.85rem; font-weight: 700; color: #64748B; text-transform: uppercase; margin-bottom: 14px; letter-spacing: 0.05em;">
             1. Coordonnées &amp; Résidence
@@ -963,6 +963,29 @@
         } catch (_) {}
       }
       return null;
+    }
+
+    async function uploadCandidatureFile(file, folder) {
+      const safe = String(file && file.name ? file.name : 'fichier').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = folder + '/' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '_' + safe;
+      const headers = {
+        'apikey': SUPABASE_KEY,
+        'Authorization': 'Bearer ' + SUPABASE_KEY,
+        'Content-Type': file.type || 'application/octet-stream',
+        'x-upsert': 'false'
+      };
+      async function tryBucket(bucket) {
+        const res = await fetch(SUPABASE_URL + '/storage/v1/object/' + bucket + '/' + path, {
+          method: 'POST',
+          headers: headers,
+          body: file
+        });
+        if (res.ok) return bucket + '/' + path;
+        return null;
+      }
+      let ref = await tryBucket('candidatures');
+      if (!ref) ref = await tryBucket('documents');
+      return ref;
     }
 
     function toggleNav() {
@@ -1272,27 +1295,13 @@
       if (input.files && input.files[0]) {
         const file = input.files[0];
         document.getElementById('mCvFileName').textContent = '✓ Fichier CV prêt : ' + file.name + ' (' + Math.round(file.size / 1024) + ' Ko)';
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          modalCvData = e.target.result;
-        };
-        reader.readAsDataURL(file);
       }
     }
 
     function handleModalDocsSelected(input) {
       if (input.files && input.files.length > 0) {
         const names = [];
-        modalDocsList = [];
-        for (let i = 0; i < input.files.length; i++) {
-          const file = input.files[i];
-          names.push(file.name);
-          const reader = new FileReader();
-          reader.onload = function(e) {
-            modalDocsList.push({ nom: file.name, data: e.target.result });
-          };
-          reader.readAsDataURL(file);
-        }
+        for (let i = 0; i < input.files.length; i++) names.push(input.files[i].name);
         document.getElementById('mDocsFileName').textContent = '✓ ' + names.length + ' justificatif(s) sélectionné(s) : ' + names.join(', ');
       }
     }
@@ -1324,23 +1333,61 @@
       const generatedId = Math.random().toString(36).substring(2, 8).toUpperCase();
       let dossierRef = `JBF-REC-${generatedId}`;
 
+      const cvFile = document.getElementById('mCvInput') && document.getElementById('mCvInput').files
+        ? document.getElementById('mCvInput').files[0]
+        : null;
+      if (!cvFile) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-check"></i> Confirmer &amp; Envoyer ma Candidature pour ce Poste';
+        alert('Ajoutez votre CV au format PDF (ou un document lisible) avant d\'envoyer la candidature.');
+        return;
+      }
+
+      const cvRef = await uploadCandidatureFile(cvFile, 'cv');
+      if (!cvRef) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-check"></i> Confirmer &amp; Envoyer ma Candidature pour ce Poste';
+        alert("Le CV n'a pas pu être déposé. Vérifiez votre connexion et réessayez.");
+        return;
+      }
+
+      const docsInput = document.getElementById('mDocsInput');
+      const docsRefs = [];
+      if (docsInput && docsInput.files && docsInput.files.length) {
+        for (let i = 0; i < docsInput.files.length; i++) {
+          const f = docsInput.files[i];
+          const ref = await uploadCandidatureFile(f, 'justificatifs');
+          if (!ref) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-send-check"></i> Confirmer &amp; Envoyer ma Candidature pour ce Poste';
+            alert("Un justificatif (« " + f.name + " ») n'a pas pu être déposé. La candidature n'a pas été enregistrée.");
+            return;
+          }
+          docsRefs.push({ nom: f.name, path: ref });
+        }
+      }
+
       const sb = getSb();
       let isSaved = false;
+      const basePayload = {
+        nom_complet: nom_complet,
+        email: email,
+        telephone: telephone,
+        domaine_expertise: domaineStr,
+        annees_experience: experience,
+        cv_url: cvRef,
+        diplomes_attestations_urls: docsRefs,
+        statut: 'en_attente'
+      };
 
       // 1. TENTATIVE VIA SUPABASE SDK AVEC GESTION SOUPLE DES VARIANTES DE SCHÉMA
       if (sb) {
         // Tentative A : avec province_residence (schéma complet)
         try {
           const resA = await sb.from('candidatures').insert([{
-            nom_complet: nom_complet,
-            email: email,
-            telephone: telephone,
+            ...basePayload,
             province_residence: province,
-            province: province,
-            domaine_expertise: domaineStr,
-            annees_experience: experience,
-            cv_url: modalCvData || 'cv-televerse-jbf.pdf',
-            statut: 'en_attente'
+            province: province
           }]).select();
 
           if (!resA.error) {
@@ -1353,14 +1400,8 @@
 
             // Tentative B : si province_residence manque dans le cache, repli sur province
             const resB = await sb.from('candidatures').insert([{
-              nom_complet: nom_complet,
-              email: email,
-              telephone: telephone,
-              province: province,
-              domaine_expertise: domaineStr,
-              annees_experience: experience,
-              cv_url: modalCvData || 'cv-televerse-jbf.pdf',
-              statut: 'en_attente'
+              ...basePayload,
+              province: province
             }]).select();
 
             if (!resB.error) {
@@ -1372,15 +1413,7 @@
               console.warn('[Candidature Tentative B]', resB.error.message);
 
               // Tentative C : colonnes minimales garanties sans aucune colonne province
-              const resC = await sb.from('candidatures').insert([{
-                nom_complet: nom_complet,
-                email: email,
-                telephone: telephone,
-                domaine_expertise: domaineStr,
-                annees_experience: experience,
-                cv_url: modalCvData || 'cv-televerse-jbf.pdf',
-                statut: 'en_attente'
-              }]).select();
+              const resC = await sb.from('candidatures').insert([basePayload]).select();
 
               if (!resC.error) {
                 isSaved = true;
@@ -1406,15 +1439,7 @@
               'Content-Type': 'application/json',
               'Prefer': 'return=representation'
             },
-            body: JSON.stringify({
-              nom_complet: nom_complet,
-              email: email,
-              telephone: telephone,
-              domaine_expertise: domaineStr,
-              annees_experience: experience,
-              cv_url: modalCvData || 'cv-televerse-jbf.pdf',
-              statut: 'en_attente'
-            })
+            body: JSON.stringify(basePayload)
           });
 
           if (res.ok) {
@@ -1427,26 +1452,13 @@
         } catch (_) {}
       }
 
-      // Sauvegarde de secours en localStorage pour qu'aucune candidature ne soit perdue
-      try {
-        const localDossier = {
-          ref: dossierRef,
-          nom_complet,
-          email,
-          telephone,
-          province,
-          jobTitle,
-          jobService,
-          experience,
-          motivation,
-          date: new Date().toISOString()
-        };
-        const prev = JSON.parse(localStorage.getItem('JBF_LOCAL_CANDIDATURES') || '[]');
-        prev.unshift(localDossier);
-        localStorage.setItem('JBF_LOCAL_CANDIDATURES', JSON.stringify(prev));
-      } catch (_) {}
+      if (!isSaved) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-check"></i> Confirmer &amp; Envoyer ma Candidature pour ce Poste';
+        alert("Votre candidature n'a pas pu être transmise aux ressources humaines. Vérifiez votre connexion et réessayez.");
+        return;
+      }
 
-      // AFFICHAGE DU SUCCÈS
       document.getElementById('modalJobForm').style.display = 'none';
       document.getElementById('successJobTitle').textContent = jobTitle;
       document.getElementById('successRefNum').textContent = dossierRef;

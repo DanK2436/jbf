@@ -173,12 +173,18 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
     if (!mounted) return;
 
-    if (res['success'] == true) {
+    if (res['success'] == true && widget.authService.currentUser != null) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ClientMainScreen(authService: widget.authService),
         ),
       );
+    } else if (res['pending_confirmation'] == true) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = null;
+        _successMessage = (res['message'] ?? 'Compte créé. Confirmez votre e-mail, puis connectez-vous.').toString();
+      });
     } else {
       setState(() {
         _isLoading = false;
@@ -194,9 +200,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
     return Scaffold(
       backgroundColor: const Color(0xFFEBEBF0),
-      body: Center(
+      body: SafeArea(
+        child: Center(
         child: SingleChildScrollView(
-          padding: EdgeInsets.all(isSmall ? 12.0 : 24.0),
+          padding: EdgeInsets.fromLTRB(isSmall ? 12.0 : 24.0, isSmall ? 12.0 : 24.0, isSmall ? 12.0 : 24.0, (isSmall ? 12.0 : 24.0) + MediaQuery.viewInsetsOf(context).bottom),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 500),
             padding: EdgeInsets.all(isSmall ? 18.0 : 28.0),
@@ -385,6 +392,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               ],
             ),
           ),
+        ),
         ),
       ),
     );

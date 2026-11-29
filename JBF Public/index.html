@@ -150,7 +150,7 @@
 
 <!-- HERO -->
 <section class="hero" id="hero">
-  <canvas id="hero3DCanvas" class="hero-3d-canvas" aria-hidden="true"></canvas>
+  <canvas id="hero3DCanvas" class="hero-3d-canvas" data-cms-section="hero_3d_experience" aria-hidden="true"></canvas>
   <div class="hero-bg-photo" aria-hidden="true"></div>
   <div class="hero-overlay"></div>
   <div class="hero-inner">
@@ -261,7 +261,7 @@
 <!-- ================================================================
      15 SERVICES — Section Unique & Structurée
      ================================================================ -->
-<section class="sectors-section" style="padding: 5.5rem 0 6rem;">
+<section class="sectors-section" data-cms-section="section_15_services" style="padding: 5.5rem 0 6rem;">
   <div class="container">
     <div class="sh-left reveal">
       <div class="s-tag">15 DOMAINES DE COMPÉTENCE</div>
@@ -271,43 +271,43 @@
       </p>
     </div>
 
-    <div class="sectors-grid">
-      <div class="sector-tile reveal delay-1" onclick="window.location.href='services.html?service=1'">
+    <div class="sectors-grid" id="homeServicesGrid">
+      <div class="sector-tile reveal delay-1" data-service-code="01" onclick="window.location.href='services.html?service=1'">
         <div class="st-num">01</div>
         <div class="st-name">Alimentaire &amp; Catering</div>
         <div class="st-count">Restauration collective, buffets chantiers, HACCP</div>
       </div>
-      <div class="sector-tile reveal delay-2" onclick="window.location.href='services.html?service=2'">
+      <div class="sector-tile reveal delay-2" data-service-code="02" onclick="window.location.href='services.html?service=2'">
         <div class="st-num">02</div>
         <div class="st-name">Sous-Traitance Minière</div>
         <div class="st-count">Extraction, convoyage, personnel qualifié HSE</div>
       </div>
-      <div class="sector-tile reveal delay-3" onclick="window.location.href='services.html?service=3'">
+      <div class="sector-tile reveal delay-3" data-service-code="03" onclick="window.location.href='services.html?service=3'">
         <div class="st-num">03</div>
         <div class="st-name">BTP &amp; Génie Civil</div>
         <div class="st-count">Infrastructures, maçonnerie, terrassement</div>
       </div>
-      <div class="sector-tile reveal delay-4" onclick="window.location.href='services.html?service=4'">
+      <div class="sector-tile reveal delay-4" data-service-code="04" onclick="window.location.href='services.html?service=4'">
         <div class="st-num">04</div>
         <div class="st-name">Maintenance Industrielle</div>
         <div class="st-count">Soudure haute précision, usinage, dépannage</div>
       </div>
-      <div class="sector-tile reveal delay-1" onclick="window.location.href='services.html?service=5'">
+      <div class="sector-tile reveal delay-1" data-service-code="05" onclick="window.location.href='services.html?service=5'">
         <div class="st-num">05</div>
         <div class="st-name">Gardiennage &amp; Sécurité</div>
         <div class="st-count">Surveillance physique, contrôle d'accès, rondes</div>
       </div>
-      <div class="sector-tile reveal delay-2" onclick="window.location.href='services.html?service=6'">
+      <div class="sector-tile reveal delay-2" data-service-code="06" onclick="window.location.href='services.html?service=6'">
         <div class="st-num">06</div>
         <div class="st-name">Nettoyage Industriel</div>
         <div class="st-count">Housekeeping, décontamination, bases de vie</div>
       </div>
-      <div class="sector-tile reveal delay-3" onclick="window.location.href='services.html?service=7'">
+      <div class="sector-tile reveal delay-3" data-service-code="07" onclick="window.location.href='services.html?service=7'">
         <div class="st-num">07</div>
         <div class="st-name">Logistique &amp; Transport</div>
         <div class="st-count">Acheminement fret, flotte dédiée, tracking</div>
       </div>
-      <div class="sector-tile reveal delay-4" onclick="window.location.href='services.html?service=8'">
+      <div class="sector-tile reveal delay-4" data-service-code="08" onclick="window.location.href='services.html?service=8'">
         <div class="st-num">08</div>
         <div class="st-name">Gestion de Bases de Vie</div>
         <div class="st-count">Facilities management complet pour camps miniers</div>
@@ -417,14 +417,14 @@
       <div class="home-live-col reveal delay-1">
         <h2>Dernières publications</h2>
         <p class="col-lead">Analyses sectorielles, retours de chantier et annonces officielles.</p>
-        <div class="home-feed-grid" id="homeNewsGrid">
+        <div class="home-feed-grid" id="homeNewsGrid" data-cms-section="section_actualites_blog">
           <p class="home-feed-empty">Chargement des actualités…</p>
         </div>
       </div>
       <div class="home-live-col reveal delay-2">
         <h2>Avis vérifiés</h2>
         <p class="col-lead">Retours d'expérience de nos partenaires miniers et industriels en RDC.</p>
-        <div class="home-feed-grid" id="homeAvisGrid">
+        <div class="home-feed-grid" id="homeAvisGrid" data-cms-section="section_temoignages_avis">
           <p class="home-feed-empty">Chargement des avis…</p>
         </div>
       </div>
@@ -435,7 +435,7 @@
 <!-- ================================================================
      CTA FINAL
      ================================================================ -->
-<section class="cta-final">
+<section class="cta-final" data-cms-section="formulaire_devis_public">
   <div class="container">
     <div class="cta-final-inner">
       <h2 class="cta-final-h2 reveal">Besoin d'une proposition pour vos opérations en RDC ?</h2>
@@ -521,6 +521,7 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+<script src="js/jbf-3d-flag.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
 <script src="js/hero-3d.js" defer></script>
 <script src="js/hero-slideshow.js" defer></script>

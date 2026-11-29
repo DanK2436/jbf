@@ -33,11 +33,7 @@
       add(String(cfg.API_BASE_URL).replace(/\/api\/?$/, '') + '/api');
     }
 
-    const host = window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1') {
-      add('http://localhost:3001/api');
-      add('http://127.0.0.1:3001/api');
-    }
+    // Ne pas ajouter localhost:3001 : ce backend n'est pas un service de production.
 
     return bases;
   }

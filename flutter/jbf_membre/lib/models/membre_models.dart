@@ -8,7 +8,7 @@ class MembreUser {
   final String sectionNom;
   final String province;
   final String role;
-  int soldeConges;
+  int? soldeConges;
   final String avatar;
   final String token;
 
@@ -22,25 +22,27 @@ class MembreUser {
     required this.sectionNom,
     this.province = 'Haut-Katanga (Lubumbashi)',
     this.role = 'Membre Collaborateur',
-    this.soldeConges = 18,
+    this.soldeConges,
     required this.avatar,
     required this.token,
   });
 
   factory MembreUser.fromJson(Map<String, dynamic> json) {
     return MembreUser(
-      id: json['id']?.toString() ?? 'mbr-1',
-      fullName: json['name'] ?? json['full_name'] ?? 'Jean-Pierre Mulamba',
-      email: json['email'] ?? 'jp.mulamba@jbf-services.cd',
-      phone: json['phone'] ?? '+243',
-      matricule: json['matricule'] ?? 'JBF-M-2026-012',
-      poste: json['poste'] ?? 'Chef d\'Équipe Soudure & Tuyauterie',
-      sectionNom: json['section_nom'] ?? 'Maintenance & Soudure',
-      province: json['province'] ?? 'Lualaba (Kolwezi)',
+      id: json['id']?.toString() ?? '',
+      fullName: json['name'] ?? json['full_name'] ?? '',
+      email: json['email'] ?? '',
+      phone: (json['phone'] ?? json['telephone'] ?? '').toString(),
+      matricule: json['matricule'] ?? '',
+      poste: json['poste'] ?? '',
+      sectionNom: json['section_nom'] ?? '',
+      province: json['province'] ?? '',
       role: json['role'] ?? 'Membre Collaborateur',
-      soldeConges: int.tryParse(json['solde_conges']?.toString() ?? '18') ?? 18,
-      avatar: json['avatar'] ?? 'JM',
-      token: json['token'] ?? 'token-membre',
+      soldeConges: json['solde_conges'] == null || json['solde_conges'].toString().trim().isEmpty
+          ? null
+          : int.tryParse(json['solde_conges'].toString()),
+      avatar: (json['avatar'] ?? '').toString(),
+      token: json['token'] ?? '',
     );
   }
 
@@ -112,12 +114,12 @@ class PointageRecord {
     required this.dateHeure,
     required this.typePointage,
     required this.siteLieu,
-    this.latitude = -10.7183,
-    this.longitude = 25.4729,
-    this.ipAddress = '105.101.44.12',
+    this.latitude = 0,
+    this.longitude = 0,
+    this.ipAddress = '',
     this.isVpn = false,
-    this.statutValidation = 'valide',
-    this.heuresNormales = 8.0,
+    this.statutValidation = '',
+    this.heuresNormales = 0.0,
     this.heuresSup = 0.0,
   });
 }

@@ -69,20 +69,23 @@
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      min-height: 620px;
     }
 
     .chat-header {
-      background: linear-gradient(135deg, #0C0C0E 0%, #1A1A22 100%);
-      color: #FFFFFF;
+      background: #FFFFFF;
+      color: #0C0C0E;
       padding: 16px 20px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid rgba(255,255,255,0.08);
+      border-bottom: 1px solid #E2E8F0;
     }
 
     .chat-messages-box {
-      height: 420px;
+      flex: 1;
+      min-height: 420px;
+      height: min(56vh, 560px);
       overflow-y: auto;
       background: #F8FAFC;
       padding: 18px 20px;
@@ -339,26 +342,22 @@
       <div class="support-workspace-grid">
         
         <!-- SECTION GAUCHE : MESSAGERIE INSTANTANÉE SYNCHRONISÉE AVEC L'ADMIN -->
-        <div class="chat-card spatial-3d-card">
+        <div class="chat-card">
           <div class="chat-header">
             <div style="display: flex; align-items: center; gap: 12px;">
-              <div style="width: 42px; height: 42px; border-radius: 50%; background: var(--brand-pink); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 1.1rem; box-shadow: 0 0 14px rgba(230,0,126,0.6);">
-                JBF
+              <div style="width: 42px; height: 42px; border-radius: 50%; background: var(--brand-pink); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.85rem;">
+                DG
               </div>
               <div>
-                <div style="font-weight: 800; font-size: 0.95rem; color: #fff;">Direction Opérationnelle &amp; Technique JBF</div>
-                <div style="font-size: 0.74rem; color: #10B981; display: flex; align-items: center; gap: 5px;">
-                  <span style="width: 8px; height: 8px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
-                  En direct • Lubumbashi, Kolwezi &amp; Chantiers RDC
+                <div style="font-weight: 800; font-size: 0.95rem; color: #0C0C0E;">Direction Générale JBF</div>
+                <div style="font-size: 0.74rem; color: #64748B;">
+                  Conversation officielle de votre dossier
                 </div>
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
               <button type="button" class="btn btn-secondary btn-sm" onclick="loadChatMessages()" title="Actualiser le chat" style="padding: 6px 10px; font-size: 0.76rem;">
-                <i class="bi bi-arrow-clockwise"></i>
-              </button>
-              <button type="button" class="btn btn-sm btn-whatsapp" onclick="window.clientCore.openWhatsAppDirect('Échange en direct depuis le portail client JBF')" style="padding: 6px 12px; font-size: 0.76rem;">
-                <i class="bi bi-whatsapp"></i> WhatsApp
+                <i class="bi bi-arrow-clockwise"></i> Actualiser
               </button>
             </div>
           </div>
@@ -393,7 +392,7 @@
           <!-- Formulaire de saisie -->
           <div class="chat-input-bar">
             <form onsubmit="handleSendChatMessage(event)" style="display: flex; gap: 10px; align-items: center;">
-              <input type="text" id="liveChatMessageInput" class="form-control" placeholder="Écrivez votre message à l'administration JBF..." style="flex: 1; padding: 11px 16px; font-size: 0.88rem; border-radius: 24px;" required autocomplete="off">
+              <input type="text" id="liveChatMessageInput" class="form-control" placeholder="Écrire un message à la Direction Générale JBF..." style="flex: 1; padding: 11px 16px; font-size: 0.88rem; border-radius: 24px;" required autocomplete="off">
               <button type="submit" class="btn btn-primary btn-3d" id="btnSendChatMessage" style="padding: 10px 20px; border-radius: 24px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                 <i class="bi bi-send-fill"></i> <span>Envoyer</span>
               </button>
@@ -573,6 +572,7 @@
 <script src="js/whatsapp-config.js"></script>
 <script src="js/whatsapp-auth.js"></script>
 <script src="js/client-core.js"></script>
+<script src="js/jbf-3d-flag.js"></script>
 <script src="js/client-3d-forms.js"></script>
 
 <script type="module">
@@ -592,7 +592,14 @@
 
   window._sbClient = supabase;
 
-  const CHAT_STORAGE_KEY = 'JBF_LIVE_CHAT_MSGS';
+  const CHAT_STORAGE_KEY = 'JBF_LIVE_CHAT_MSGS'; // plus utilisé comme source de vérité
+  function chatRestHeaders(extra) {
+    return window.clientCore?.getSupabaseRestHeaders(extra) || Object.assign({
+      'apikey': SUPABASE_KEY,
+      'Authorization': 'Bearer ' + (window.clientCore?.getClientAccessToken?.() || SUPABASE_KEY),
+      'Content-Type': 'application/json'
+    }, extra || {});
+  }
   let chatMessages = [];
   let allTickets = [];
   let chatPollingTimer = null;
@@ -656,16 +663,8 @@
       }
     }
 
-    // 3. Local fallback
-    if (tickets.length === 0) {
-      try {
-        const stored = localStorage.getItem('JBF_TICKETS_LOCAL');
-        if (stored) tickets = JSON.parse(stored);
-      } catch (e) {}
-    }
-
+    // Pas de cache local : une liste vide reste vide si la base ne renvoie rien.
     allTickets = tickets;
-    try { localStorage.setItem('JBF_TICKETS_LOCAL', JSON.stringify(tickets)); } catch(e) {}
     renderTicketsTable(tickets);
     updateActiveTicketsKpi(tickets);
   }
@@ -760,11 +759,8 @@
     const clientEmail = (session?.email || '').toLowerCase().trim();
     const clientId = session?.id || null;
 
-    const ticketId = 'tck-' + Date.now();
     const fullSubject = `[${service}] ${subject}`;
-
-    const newTicket = {
-      id: ticketId,
+    const payload = {
       client_id: clientId,
       client_nom: clientNom,
       client_telephone: clientTel,
@@ -773,64 +769,50 @@
       message: message,
       canal: 'web',
       statut: 'ouvert',
-      priorite: priority,
-      created_at: new Date().toISOString()
+      priorite: priority
     };
 
-    allTickets.unshift(newTicket);
-    try { localStorage.setItem('JBF_TICKETS_LOCAL', JSON.stringify(allTickets)); } catch (err) {}
-    renderTicketsTable(allTickets);
-    updateActiveTicketsKpi(allTickets);
+    let saved = false;
+    let savedId = '';
 
-    // 1. Sauvegarde Supabase REST API
     if (SUPABASE_URL && SUPABASE_KEY) {
       try {
-        await fetch(`${SUPABASE_URL}/rest/v1/tickets_support`, {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/tickets_support`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`,
-            'Prefer': 'return=minimal'
-          },
-          body: JSON.stringify({
-            client_id: clientId,
-            client_nom: clientNom,
-            client_telephone: clientTel,
-            client_email: clientEmail,
-            sujet: fullSubject,
-            message: message,
-            canal: 'web',
-            statut: 'ouvert',
-            priorite: priority
-          })
+          headers: chatRestHeaders({ Prefer: 'return=representation' }),
+          body: JSON.stringify(payload)
         });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data[0]?.id) savedId = String(data[0].id);
+          saved = true;
+        }
       } catch (err) {
         console.warn('[JBF Client] REST ticket save:', err);
       }
     }
 
-    // 2. Supabase JS Fallback
-    if (supabase) {
+    if (!saved && supabase) {
       try {
-        await supabase.from('tickets_support').insert([{
-          client_id: clientId,
-          client_nom: clientNom,
-          client_telephone: clientTel,
-          client_email: clientEmail,
-          sujet: fullSubject,
-          message: message,
-          canal: 'web',
-          statut: 'ouvert',
-          priorite: priority
-        }]);
+        const { data, error } = await supabase.from('tickets_support').insert([payload]).select('id');
+        if (!error) {
+          saved = true;
+          if (Array.isArray(data) && data[0]?.id) savedId = String(data[0].id);
+        }
       } catch (err) {
         console.warn('[JBF Client] Supabase JS ticket save:', err);
       }
     }
 
-    // 3. Notification instantanée dans messages_chat pour que l'Admin reçoive l'alerte direct en chat !
-    const chatNotification = `[TICKET SUPPORT #${ticketId.slice(-6).toUpperCase()}] ${fullSubject} (Priorité: ${priority.toUpperCase()})\n${message}`;
+    if (!saved) {
+      window.clientCore?.showToast("Votre ticket n'a pas pu être enregistré. Vérifiez votre connexion et réessayez.", 'error');
+      return;
+    }
+
+    await loadClientTickets();
+
+    const ref = (savedId || 'ticket').toString().slice(-6).toUpperCase();
+    const chatNotification = `[TICKET SUPPORT #${ref}] ${fullSubject} (Priorité: ${priority.toUpperCase()})\n${message}`;
     await postChatMessage(chatNotification, true);
 
     document.getElementById('ticketSubject').value = '';
@@ -843,6 +825,14 @@
     const session = window.clientCore?.getClientSession() || {};
     const clientId = session?.id || '';
     const clientEmail = (session?.email || '').toLowerCase().trim();
+
+    if (!clientId && !clientEmail) {
+      if (!isSilent) {
+        chatMessages = [];
+        renderChatMessages("Connectez-vous pour voir la conversation avec la Direction Générale JBF.");
+      }
+      return;
+    }
 
     // 1. Supabase REST API Direct
     if (SUPABASE_URL && SUPABASE_KEY && (clientId || clientEmail)) {
@@ -860,10 +850,7 @@
         }
 
         const res = await fetch(`${SUPABASE_URL}/rest/v1/messages_chat?${filter}&order=created_at.asc`, {
-          headers: {
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`
-          }
+          headers: chatRestHeaders()
         });
 
         if (res.ok) {
@@ -900,13 +887,9 @@
       }
     }
 
-    // 3. Cache local fallback
     if (!isSilent) {
-      try {
-        const stored = localStorage.getItem(CHAT_STORAGE_KEY);
-        if (stored) chatMessages = JSON.parse(stored);
-      } catch (_) {}
-      renderChatMessages();
+      chatMessages = [];
+      renderChatMessages("Impossible de charger la conversation. Vérifiez votre connexion et réessayez.");
     }
   }
 
@@ -933,13 +916,23 @@
       };
     });
 
-    try { localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages)); } catch(_) {}
     renderChatMessages();
   }
 
-  function renderChatMessages() {
+  function renderChatMessages(errorMessage) {
     const container = document.getElementById('liveChatMessagesContainer');
     if (!container) return;
+
+    if (errorMessage) {
+      container.innerHTML = `
+        <div style="margin: auto; text-align: center; color: var(--text-muted); padding: 40px 20px;">
+          <i class="bi bi-exclamation-circle" style="font-size: 2rem; opacity: 0.5;"></i>
+          <div style="margin-top: 8px; font-weight: 700; color: var(--text-primary);">${escapeHtml(errorMessage)}</div>
+          <button type="button" class="btn btn-secondary btn-sm" style="margin-top: 12px;" onclick="loadChatMessages()">Réessayer</button>
+        </div>
+      `;
+      return;
+    }
 
     if (chatMessages.length === 0) {
       container.innerHTML = `
@@ -947,9 +940,9 @@
           <div style="width: 56px; height: 56px; border-radius: 50%; background: var(--brand-pink-subtle); color: var(--brand-pink); display: flex; align-items: center; justify-content: center; font-size: 1.8rem; margin: 0 auto 14px auto;">
             <i class="bi bi-chat-dots-fill"></i>
           </div>
-          <div style="font-weight: 800; font-size: 1rem; color: var(--text-primary);">Messagerie Directe Ouverte</div>
+          <div style="font-weight: 800; font-size: 1rem; color: var(--text-primary);">Aucun message pour le moment</div>
           <div style="font-size: 0.82rem; margin-top: 6px; max-width: 320px; line-height: 1.45;">
-            Posez vos questions techniques, demandez un point d'avancement ou signalez une urgence. Notre équipe vous répond immédiatement.
+            Écrivez à la Direction Générale JBF. Les messages sont enregistrés dans le même fil que l'espace admin.
           </div>
         </div>
       `;
@@ -1017,33 +1010,19 @@
 
   async function postChatMessage(text, skipLocalOnly = false) {
     const session = window.clientCore?.getClientSession() || {};
-    const clientId = session?.id || 'client-web';
+    const clientId = session?.id || '';
     const clientEmail = (session?.email || '').toLowerCase().trim();
     const clientName = session?.companyName || session?.nom_complet || session?.nom || 'Client Partenaire';
     const clientCompany = session?.companyName || session?.company || 'Client Direct';
 
+    if (!clientId) {
+      window.clientCore?.showToast("Connectez-vous pour envoyer un message à la Direction Générale JBF.", 'error');
+      return;
+    }
+
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const tempId = 'm-' + Date.now();
-
-    const newMsg = {
-      id: tempId,
-      sender: 'Vous',
-      text: text,
-      time: timeStr,
-      isClient: true
-    };
-
-    chatMessages.push(newMsg);
-    try { localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages)); } catch (_) {}
-    renderChatMessages();
-
-    // Scroll to bottom immediately
-    const container = document.getElementById('liveChatMessagesContainer');
-    if (container) container.scrollTop = container.scrollHeight;
-
-    // Définition canonique du canal_type pour que l'Admin Flutter le reçoive immédiatement
-    const primaryCanal = clientEmail ? `client_${clientEmail}` : `client_${clientId}`;
+    const primaryCanal = `client_${clientId}`;
 
     const payload = {
       expediteur_id: clientId,
@@ -1055,49 +1034,52 @@
       created_at: now.toISOString()
     };
 
-    // 1. Envoi REST API Supabase avec return=minimal (Bypass RLS SELECT restrictions)
+    let saved = false;
+    let savedId = '';
     if (SUPABASE_URL && SUPABASE_KEY) {
       try {
-        await fetch(`${SUPABASE_URL}/rest/v1/messages_chat`, {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/messages_chat`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`,
-            'Prefer': 'return=minimal'
-          },
+          headers: chatRestHeaders({ Prefer: 'return=representation' }),
           body: JSON.stringify(payload)
         });
-
-        // Si l'ID UUID est distinct de l'email, envoyer un miroir canal_type pour correspondre à client_${clientId}
-        if (clientId && clientId !== clientEmail && !clientId.startsWith('cli_') && clientId !== 'client-web') {
-          fetch(`${SUPABASE_URL}/rest/v1/messages_chat`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'apikey': SUPABASE_KEY,
-              'Authorization': `Bearer ${SUPABASE_KEY}`,
-              'Prefer': 'return=minimal'
-            },
-            body: JSON.stringify({
-              ...payload,
-              canal_type: `client_${clientId}`
-            })
-          }).catch(() => {});
+        if (res.ok) {
+          saved = true;
+          const data = await res.json().catch(() => null);
+          if (Array.isArray(data) && data[0]?.id) savedId = String(data[0].id);
         }
       } catch (err) {
         console.warn('[REST Chat Send Error]', err);
       }
     }
 
-    // 2. Supabase JS Fallback
-    if (supabase) {
+    if (!saved && supabase) {
       try {
-        await supabase.from('messages_chat').insert([payload]);
+        const { data, error } = await supabase.from('messages_chat').insert([payload]).select('id');
+        if (!error) {
+          saved = true;
+          if (Array.isArray(data) && data[0]?.id) savedId = String(data[0].id);
+        }
       } catch (err) {
         console.warn('[Supabase JS Chat Send Error]', err);
       }
     }
+
+    if (!saved) {
+      window.clientCore?.showToast("Votre message n'a pas pu être transmis. Vérifiez votre connexion et réessayez.", 'error');
+      return;
+    }
+
+    chatMessages.push({
+      id: savedId || ('msg-' + Date.now()),
+      sender: 'Vous',
+      text: text,
+      time: timeStr,
+      isClient: true
+    });
+    renderChatMessages();
+    const container = document.getElementById('liveChatMessagesContainer');
+    if (container) container.scrollTop = container.scrollHeight;
   }
 
   async function openEditChatMessage(id) {
@@ -1106,47 +1088,48 @@
     const newText = prompt('Modifier votre message :', msg.text);
     if (newText === null || newText.trim() === '' || newText.trim() === msg.text) return;
 
-    msg.text = newText.trim();
-    try { localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages)); } catch(_) {}
-    renderChatMessages();
-
+    let updated = false;
     if (SUPABASE_URL && SUPABASE_KEY && id && !String(id).startsWith('m-')) {
       try {
-        await fetch(`${SUPABASE_URL}/rest/v1/messages_chat?id=eq.${encodeURIComponent(id)}`, {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/messages_chat?id=eq.${encodeURIComponent(id)}`, {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`
-          },
+          headers: chatRestHeaders(),
           body: JSON.stringify({ message: newText.trim() })
         });
+        updated = res.ok;
       } catch (err) {
         console.warn('Update chat message error:', err);
       }
     }
+    if (!updated) {
+      window.clientCore?.showToast("La modification n'a pas pu être enregistrée.", 'error');
+      return;
+    }
+    msg.text = newText.trim();
+    renderChatMessages();
     window.clientCore?.showToast('Message modifié avec succès.', 'success');
   }
 
   async function confirmDeleteChatMessage(id) {
     if (!confirm('Voulez-vous supprimer ce message ?')) return;
-    chatMessages = chatMessages.filter(m => String(m.id) !== String(id));
-    try { localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages)); } catch(_) {}
-    renderChatMessages();
-
+    let deleted = false;
     if (SUPABASE_URL && SUPABASE_KEY && id && !String(id).startsWith('m-')) {
       try {
-        await fetch(`${SUPABASE_URL}/rest/v1/messages_chat?id=eq.${encodeURIComponent(id)}`, {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/messages_chat?id=eq.${encodeURIComponent(id)}`, {
           method: 'DELETE',
-          headers: {
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`
-          }
+          headers: chatRestHeaders()
         });
+        deleted = res.ok;
       } catch (err) {
         console.warn('Delete chat message error:', err);
       }
     }
+    if (!deleted) {
+      window.clientCore?.showToast("La suppression n'a pas pu être effectuée.", 'error');
+      return;
+    }
+    chatMessages = chatMessages.filter(m => String(m.id) !== String(id));
+    renderChatMessages();
     window.clientCore?.showToast('Message supprimé.', 'info');
   }
 

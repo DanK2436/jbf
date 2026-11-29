@@ -1,3 +1,5 @@
+// Écran non branché : la connexion membre n'a pas d'OTP après le mot de passe (Auth seulement).
+// Ne pas réactiver comme porte d'entrée de connexion. OtpService n'est pas le contrôle d'accès réel.
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/auth_service.dart';
@@ -133,14 +135,18 @@ class _OtpScreenState extends State<OtpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isSmall = MediaQuery.sizeOf(context).width < 450;
+    final pad = isSmall ? 16.0 : 24.0;
+    final inner = isSmall ? 20.0 : 32.0;
     return Scaffold(
       backgroundColor: const Color(0xFFEBEBF0),
-      body: Center(
+      body: SafeArea(
+        child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
+          padding: EdgeInsets.fromLTRB(pad, pad, pad, pad + MediaQuery.viewInsetsOf(context).bottom),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 460),
-            padding: const EdgeInsets.all(32.0),
+            padding: EdgeInsets.all(inner),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
@@ -320,6 +326,7 @@ class _OtpScreenState extends State<OtpScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

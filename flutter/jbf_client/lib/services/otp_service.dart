@@ -1,3 +1,5 @@
+// Service historique (Brevo / stockage local). Ne pas utiliser comme porte de connexion ou de réinitialisation :
+// le flux réel est Supabase Auth (mot de passe, /auth/v1/recover + verify, OTP e-mail Auth pour l'admin général).
 import 'dart:convert';
 import 'dart:math';
 import 'package:http/http.dart' as http;

@@ -856,6 +856,7 @@
 <script src="../js/config.js"></script>
 <script src="../../supabase/mail-service.js"></script>
 <!-- Three.js 3D WebGL Engine & Auth Scene -->
+<script src="../js/jbf-3d-flag.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script src="../js/client-auth-3d.js"></script>
 <script src="../js/client-3d-forms.js"></script>
@@ -1075,6 +1076,11 @@
 
     try {
       await sendRegistrationOtpEmail();
+      if (formData.registeredSession) {
+        showAlert('Compte créé. Redirection vers votre espace...', 'success');
+        setTimeout(() => { window.location.href = '../dashboard.html'; }, 700);
+        return;
+      }
       btn.disabled = false;
       btn.innerHTML = '<span>Recevoir mon code par Email</span> <i class="bi bi-send-fill"></i>';
 
@@ -1096,19 +1102,140 @@
     }
   }
 
-  // ── Envoi OTP Email via Brevo & Resend (et non via Supabase) ──
+  function getRegisterAuthClient() {
+    if (window.supabase && typeof window.supabase.auth !== 'undefined' && window.supabase.auth.signUp) {
+      return window.supabase;
+    }
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') return null;
+    const url = (window.JBF_CLIENT_CONFIG && window.JBF_CLIENT_CONFIG.SUPABASE_URL) || SUPABASE_URL;
+    const key = (window.JBF_CLIENT_CONFIG && window.JBF_CLIENT_CONFIG.SUPABASE_ANON_KEY) || SUPABASE_ANON_KEY;
+    return window.supabase.createClient(url, key);
+  }
+
+  async function profileEmailExists(email) {
+    const client = getRegisterAuthClient();
+    if (!client) return false;
+    const { data, error } = await client.from('profiles').select('id').ilike('email', email).limit(1);
+    if (error) return false;
+    return Array.isArray(data) && data.length > 0;
+  }
+
+  function alreadyExistsMessage() {
+    return 'Un compte existe déjà avec cette adresse.';
+  }
+
+  function signupLooksExisting(data, error) {
+    if (error) {
+      const msg = String(error.message || error.error_description || error.msg || '').toLowerCase();
+      if (msg.includes('already') || msg.includes('registered') || msg.includes('exists') || msg.includes('déjà')) return true;
+    }
+    const identities = data && data.user && data.user.identities;
+    if (data && data.user && Array.isArray(identities) && identities.length === 0) return true;
+    return false;
+  }
+
+  async function insertProfileIfAbsent(userId, accessToken) {
+    const client = getRegisterAuthClient();
+    if (!client || !userId) return { ok: false, error: 'Auth indisponible.' };
+    const email = (formData.email || '').trim().toLowerCase();
+    const byId = await client.from('profiles').select('id').eq('id', userId).maybeSingle();
+    if (byId.data) return { ok: true, already: true };
+    const byUser = await client.from('profiles').select('id').eq('user_id', userId).maybeSingle();
+    if (byUser.data) return { ok: true, already: true };
+    const byEmail = await client.from('profiles').select('id').ilike('email', email).maybeSingle();
+    if (byEmail.data) return { ok: false, error: alreadyExistsMessage() };
+    const compName = formData.company || formData.displayName || '';
+    const contactPerson = formData.contact || formData.displayName || '';
+    const payload = {
+      id: userId,
+      user_id: userId,
+      email: email,
+      nom: formData.displayName || contactPerson,
+      full_name: formData.displayName || contactPerson,
+      nom_complet: formData.displayName || contactPerson,
+      company: compName,
+      entreprise: compName,
+      telephone: formData.fullPhone || '',
+      phone: formData.fullPhone || '',
+      role: 'client',
+      statut: 'actif',
+      statut_compte: 'actif',
+      is_verified: true,
+      is_disabled: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    const { error } = await client.from('profiles').insert([payload]);
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('duplicate') || msg.includes('unique') || msg.includes('already')) {
+        return { ok: false, error: alreadyExistsMessage() };
+      }
+      return { ok: false, error: error.message || 'Impossible d\'enregistrer le profil.' };
+    }
+    return { ok: true };
+  }
+
+  function persistAuthSession(authUser, profileLike, accessToken) {
+    const data = {
+      id: authUser.id,
+      companyName: profileLike.companyName || '',
+      contactName: profileLike.contactName || '',
+      name: profileLike.contactName || profileLike.name || '',
+      email: authUser.email || formData.email,
+      phone: profileLike.phone || '',
+      whatsapp: profileLike.phone || '',
+      city: '',
+      sector: '',
+      role: 'client',
+      avatar: (profileLike.companyName || profileLike.contactName || 'CL').slice(0, 2).toUpperCase(),
+      access_token: accessToken,
+      token: accessToken
+    };
+    localStorage.setItem('JBF_CLIENT_SESSION', JSON.stringify(data));
+    localStorage.setItem('jbf_client_session', JSON.stringify(data));
+  }
+
+  // ── Inscription Auth : envoi du code de confirmation par Supabase ──
   async function sendRegistrationOtpEmail() {
-    activeOtpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    otpExpiresAt = Date.now() + 10 * 60 * 1000;
-
-    sessionStorage.setItem('JBF_REG_OTP_' + formData.email, JSON.stringify({
-      code: activeOtpCode,
-      expiresAt: otpExpiresAt
-    }));
-
-    if (window.JBFMailService) {
-      const res = await window.JBFMailService.sendClientLoginOtp(formData.email, activeOtpCode);
-      console.log('[Registration OTP Brevo/Resend Dispatch]:', res);
+    const email = (formData.email || '').trim().toLowerCase();
+    formData.email = email;
+    if (await profileEmailExists(email)) {
+      throw new Error(alreadyExistsMessage());
+    }
+    const client = getRegisterAuthClient();
+    if (!client) throw new Error('Supabase Auth est indisponible.');
+    const { data, error } = await client.auth.signUp({
+      email,
+      password: formData.password,
+      options: {
+        data: {
+          full_name: formData.displayName,
+          company: formData.company || formData.displayName,
+          phone: formData.fullPhone
+        }
+      }
+    });
+    if (signupLooksExisting(data, error)) {
+      throw new Error(alreadyExistsMessage());
+    }
+    if (error) {
+      throw new Error(error.message || "Impossible de créer le compte. Vérifiez l'adresse e-mail et réessayez.");
+    }
+    const userId = data && data.user && data.user.id;
+    if (!userId) {
+      throw new Error("Supabase Auth n'a pas renvoyé d'identifiant utilisateur.");
+    }
+    formData.authUserId = userId;
+    if (data.session && data.session.access_token) {
+      const inserted = await insertProfileIfAbsent(userId, data.session.access_token);
+      if (!inserted.ok) throw new Error(inserted.error);
+      persistAuthSession(data.user, {
+        companyName: formData.company || formData.displayName,
+        contactName: formData.contact || formData.displayName,
+        phone: formData.fullPhone
+      }, data.session.access_token);
+      formData.registeredSession = true;
     }
   }
 
@@ -1145,17 +1272,10 @@
     resendBtn.textContent = 'Envoi...';
 
     try {
-      activeOtpCode = Math.floor(100000 + Math.random() * 900000).toString();
-      otpExpiresAt = Date.now() + 10 * 60 * 1000;
-
-      sessionStorage.setItem('JBF_REG_OTP_' + formData.email, JSON.stringify({
-        code: activeOtpCode,
-        expiresAt: otpExpiresAt
-      }));
-
-      if (window.JBFMailService) {
-        await window.JBFMailService.sendClientLoginOtp(formData.email, activeOtpCode);
-      }
+      const client = getRegisterAuthClient();
+      if (!client) throw new Error('Supabase Auth est indisponible.');
+      const { error } = await client.auth.resend({ type: 'signup', email: formData.email });
+      if (error) throw new Error(error.message || 'Impossible de renvoyer le code.');
 
       showAlert('Un nouveau code de vérification a été envoyé à votre adresse email.', 'success');
       startResendCountdown();
@@ -1224,7 +1344,7 @@
     });
   }
 
-  // ── Validation Finale du code OTP (Brevo / Resend) & Création du Compte ──
+  // ── Validation du code OTP Auth & création du profil ──
   async function handleVerifyRegistrationOtp() {
     clearAlert();
     const enteredCode = getEnteredOtp();
@@ -1239,116 +1359,31 @@
     btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Création de votre espace en cours...';
 
     try {
-      // 1. Vérification locale du code OTP émis par Brevo / Resend
-      const stored = sessionStorage.getItem('JBF_REG_OTP_' + formData.email);
-      let isValid = (activeOtpCode && enteredCode === activeOtpCode);
-
-      if (!isValid && stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          if (parsed.code === enteredCode && Date.now() <= parsed.expiresAt) {
-            isValid = true;
-          }
-        } catch(e) {}
-      }
-
-      if (!isValid) {
-        throw new Error('Code de vérification incorrect ou expiré. Veuillez vérifier votre boîte mail ou demander un nouveau code.');
-      }
-
-      // 2. Code vérifié avec succès ! Création du profil client complet avec UUID valide
-      const userId = generateUuidV4();
-      const clientEmail = (formData.email || '').trim().toLowerCase();
-      const compName = formData.company || formData.displayName || 'Société Partenaire';
-      const contactPerson = formData.contact || formData.displayName || 'Responsable Client';
-
-      const profilePayload = {
-        id: userId,
-        email: clientEmail,
-        nom: formData.displayName,
-        prenom: contactPerson,
-        full_name: formData.displayName,
-        nom_complet: formData.displayName,
-        company: compName,
-        entreprise: compName,
-        telephone: formData.fullPhone,
-        phone: formData.fullPhone,
-        role: 'client',
-        password: formData.password,
-        permissions_detaillees: {
-          password: formData.password,
-          all: true,
-          company: compName,
-          contact: contactPerson
-        },
-        statut: 'actif',
-        statut_compte: 'actif',
-        is_verified: true,
-        is_disabled: false,
-        created_at: new Date().toISOString()
-      };
-
-      // 3. Inscription dans Supabase Auth (si possible) & base profiles
-      if (window.supabase) {
-        const sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-        if (sbClient) {
-          // A. Supabase Auth standard
-          try {
-            await sbClient.auth.signUp({
-              email: clientEmail,
-              password: formData.password,
-              options: {
-                data: {
-                  full_name: formData.displayName,
-                  company: compName,
-                  phone: formData.fullPhone
-                }
-              }
-            });
-          } catch(authErr) {
-            console.warn('[Supabase Auth SignUp (Non-bloquant)]:', authErr);
-          }
-
-          // B. Enregistrement table 'profiles' (avec UUID valide et mot de passe sécurisé)
-          try {
-            const { error: profErr } = await sbClient.from('profiles').upsert([profilePayload]);
-            if (profErr) {
-              console.warn('[Supabase Profiles Upsert Error]:', profErr);
-              // Repli REST direct
-              await fetch(`${SUPABASE_URL}/rest/v1/profiles`, {
-                method: 'POST',
-                headers: {
-                  'apikey': SUPABASE_ANON_KEY,
-                  'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-                  'Content-Type': 'application/json',
-                  'Prefer': 'resolution=merge-duplicates'
-                },
-                body: JSON.stringify(profilePayload)
-              });
-            }
-          } catch(dbErr) {
-            console.warn('[Supabase Profiles Insert Fallback]:', dbErr);
-          }
+      const client = getRegisterAuthClient();
+      if (!client) throw new Error('Supabase Auth est indisponible.');
+      const email = (formData.email || '').trim().toLowerCase();
+      let data = null;
+      let lastError = null;
+      for (const typ of ['signup', 'email', 'magiclink']) {
+        const res = await client.auth.verifyOtp({ email, token: enteredCode, type: typ });
+        if (!res.error && res.data && res.data.session && res.data.session.access_token && res.data.user) {
+          data = res.data;
+          break;
         }
+        lastError = res.error;
+      }
+      if (!data) {
+        throw new Error((lastError && lastError.message) || 'Code de vérification incorrect ou expiré.');
       }
 
-      // 4. Initialisation de la session client
-      const clientSession = {
-        id: userId,
-        name: formData.displayName,
-        companyName: compName,
-        contactName: contactPerson,
-        email: clientEmail,
-        phone: formData.fullPhone,
-        role: 'client',
-        accountType: formData.accountType,
-        verifiedEmail: true,
-        authMethod: 'email-otp-brevo-resend',
-        createdAt: new Date().toISOString()
-      };
+      const inserted = await insertProfileIfAbsent(data.user.id, data.session.access_token);
+      if (!inserted.ok) throw new Error(inserted.error);
 
-      localStorage.setItem('JBF_CLIENT_SESSION', JSON.stringify(clientSession));
-      localStorage.setItem('jbf_client_session', JSON.stringify(clientSession));
+      persistAuthSession(data.user, {
+        companyName: formData.company || formData.displayName,
+        contactName: formData.contact || formData.displayName,
+        phone: formData.fullPhone
+      }, data.session.access_token);
 
       showAlert('Vérification réussie ! Bienvenue sur votre Espace Client JBF.', 'success');
       setTimeout(() => {

@@ -706,7 +706,7 @@
       </div>
 
       <!-- Right Form Panel -->
-      <div class="contact-form-panel">
+      <div class="contact-form-panel" data-cms-section="formulaire_devis_public">
         <h2 class="contact-form-title">Demande de Cotation &amp; Devis</h2>
         <p class="contact-form-sub">Transmettez vos besoins techniques. Nos ingénieurs vous répondent avec une proposition chiffrée sous 24h.</p>
 
@@ -968,22 +968,26 @@ async function submitContact(e) {
   submitBtn.textContent = "Envoi de votre demande en cours...";
 
   try {
-    if (supabaseClient) {
-      const { data, error } = await supabaseClient
-        .from('demandes_devis')
-        .insert([{
-          nom: nom,
-          societe: entreprise,
-          email: email,
-          telephone: tel,
-          services: [service],
-          localite: province,
-          message: msg,
-          statut: 'nouveau'
-        }]);
-
-      if (error) throw error;
+    if (!supabaseClient) {
+      throw new Error('Connexion à la base indisponible. Réessayez dans un instant.');
     }
+
+    // Ne pas enchaîner .select() : un INSERT peut réussir alors que le RLS
+    // refuse encore le SELECT (demande anonyme sans client_id).
+    const { error } = await supabaseClient
+      .from('demandes_devis')
+      .insert([{
+        nom: nom,
+        societe: entreprise,
+        email: email,
+        telephone: tel,
+        services: [service],
+        localite: province,
+        message: msg,
+        statut: 'nouveau'
+      }]);
+
+    if (error) throw error;
 
     showContactToast("Votre demande de devis a été transmise avec succès à notre direction commerciale. Un chargé d'affaires vous contactera sous 24 heures.");
     document.getElementById('contactForm').reset();
@@ -992,10 +996,9 @@ async function submitContact(e) {
 
   } catch (err) {
     console.error("Erreur enregistrement devis:", err);
-    showContactToast("Votre demande a été enregistrée. Notre équipe commerciale vous répondra sous 24h.");
-    document.getElementById('contactForm').reset();
-    document.getElementById('contactService')?.dispatchEvent(new Event('change'));
-    document.getElementById('contactProvince')?.dispatchEvent(new Event('change'));
+    const detail = (err && (err.message || err.error_description || err.hint)) ? String(err.message || err.error_description || err.hint) : '';
+    const safe = detail && detail.length < 180 ? ' ' + detail : '';
+    showContactToast("Votre demande n'a pas pu être transmise." + safe + " Merci de réessayer, ou de nous écrire par WhatsApp ou e-mail.", true);
   } finally {
     submitBtn.disabled = false;
     submitBtn.textContent = "Envoyer ma Demande de Devis (Réponse sous 24h) →";

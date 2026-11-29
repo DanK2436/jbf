@@ -16,7 +16,8 @@ async function initSupabaseClient() {
     if (supabaseClient) return supabaseClient;
     if (!SUPABASE_ANON_KEY) {
         try {
-            const endpoints = ['/api/config', 'http://localhost:3001/api/config', 'http://127.0.0.1:8080/api/config'];
+            const endpoints = [];
+            if (window.ENV_API_BASE_URL) endpoints.push(String(window.ENV_API_BASE_URL).replace(/\/+$/, '') + '/config');
             for (const ep of endpoints) {
                 try {
                     const res = await fetch(ep);
@@ -52,8 +53,22 @@ async function jbfLogin(email, password) {
 
 async function jbfRegister(email, password, fullName, phone, userType, companyName) {
     try {
+        const cleanEmail = (email || '').trim().toLowerCase();
+        if (!cleanEmail || !password) {
+            return { success: false, message: 'Email et mot de passe obligatoires.' };
+        }
+        if (supabaseClient) {
+            const { data: existing, error: existingErr } = await supabaseClient
+                .from('profiles')
+                .select('id')
+                .ilike('email', cleanEmail)
+                .limit(1);
+            if (!existingErr && Array.isArray(existing) && existing.length > 0) {
+                return { success: false, message: 'Un compte existe déjà avec cette adresse.' };
+            }
+        }
         const { data, error } = await supabaseClient.auth.signUp({
-            email,
+            email: cleanEmail,
             password,
             options: {
                 data: {
@@ -65,7 +80,20 @@ async function jbfRegister(email, password, fullName, phone, userType, companyNa
                 }
             }
         });
-        if (error) throw error;
+        if (error) {
+            const msg = String(error.message || '').toLowerCase();
+            if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
+                return { success: false, message: 'Un compte existe déjà avec cette adresse.' };
+            }
+            throw error;
+        }
+        const identities = data && data.user && data.user.identities;
+        if (data && data.user && Array.isArray(identities) && identities.length === 0) {
+            return { success: false, message: 'Un compte existe déjà avec cette adresse.' };
+        }
+        if (!data || !data.user || !data.user.id) {
+            return { success: false, message: "Supabase Auth n'a pas renvoyé d'identifiant utilisateur." };
+        }
         return { success: true, data };
     } catch (err) {
         return { success: false, message: err.message };

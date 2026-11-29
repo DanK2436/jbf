@@ -433,6 +433,7 @@
 <script src="js/whatsapp-config.js"></script>
 <script src="js/whatsapp-auth.js"></script>
 <script src="js/client-core.js"></script>
+<script src="js/jbf-3d-flag.js"></script>
 <script src="js/client-3d-forms.js"></script>
 
 <script>
@@ -484,14 +485,7 @@
       }
     }
 
-    // 2. Fallback local pour réactivité immédiate
-    try {
-      const stored = localStorage.getItem('JBF_DEVIS_LOCAL');
-      if (stored) {
-        const local = JSON.parse(stored).filter(d => !d.email || d.email.toLowerCase() === clientEmail);
-        list = [...list, ...local];
-      }
-    } catch (e) {}
+    // Pas de fusion JBF_DEVIS_LOCAL : seules les lignes en base s'affichent.
 
     // Déduplication
     const seen = new Set();
@@ -803,9 +797,9 @@
     try {
       const restRes = await fetch(`${sbUrl}/rest/v1/demandes_devis`, {
         method: 'POST',
-        headers: {
+        headers: window.clientCore?.getSupabaseRestHeaders({ Prefer: 'return=representation' }) || {
           'apikey': sbKey,
-          'Authorization': `Bearer ${sbKey}`,
+          'Authorization': 'Bearer ' + (window.clientCore?.getClientAccessToken?.() || sbKey),
           'Content-Type': 'application/json',
           'Prefer': 'return=representation'
         },
@@ -836,27 +830,16 @@
       }
     }
 
-    // 3. Repli Backend Express API (/api/devis)
     if (!devisSaved) {
-      try {
-        const apiRes = await fetch('/api/devis', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nom: clientNom,
-            societe: clientSociete,
-            telephone: clientPhone,
-            email: clientEmail,
-            services: [service],
-            localite: site,
-            message: newDevis.message
-          })
-        });
-        if (apiRes.ok) devisSaved = true;
-      } catch (_) {}
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="bi bi-send-fill"></i> Soumettre la Demande';
+      }
+      window.clientCore.showToast("Votre demande de devis n'a pas pu être transmise. Vérifiez votre connexion et réessayez.", 'error');
+      return;
     }
 
-    // 4. Notification en temps réel à l'administration dans le chat
+    // Notification en temps réel à l'administration dans le chat (best-effort)
     try {
       const notifCanal = clientEmail ? ('client_' + clientEmail) : 'general';
       await fetch(`${sbUrl}/rest/v1/messages_chat`, {
@@ -879,15 +862,6 @@
       });
     } catch (_) {}
 
-    // 5. Sauvegarde cache local pour réactivité immédiate
-    let list = [];
-    try {
-      const stored = localStorage.getItem('JBF_DEVIS_LOCAL');
-      if (stored) list = JSON.parse(stored);
-    } catch (err) {}
-    list.unshift(newDevis);
-    localStorage.setItem('JBF_DEVIS_LOCAL', JSON.stringify(list));
-
     selectedQuoteFiles = [];
     renderQuoteFilePreview();
     document.getElementById('modalDescInput').value = '';
@@ -901,9 +875,6 @@
     window.clientCore.closeModal('newQuoteModal');
     loadClientQuotes();
     window.clientCore.showToast('Votre demande de devis a été transmise à la Direction JBF.', 'success');
-  }
-    loadClientQuotes();
-    window.clientCore.showToast('Votre demande de devis a été enregistrée avec succès.', 'success');
   }
 
   function openEditQuoteModal(quoteId) {
@@ -938,46 +909,31 @@
       saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Mise à jour...';
     }
 
-    // 1. Mise à jour Supabase
     const sb = getSb();
+    let updated = false;
     if (sb) {
       try {
-        await sb.from('demandes_devis').update({
+        const { error } = await sb.from('demandes_devis').update({
           services: [newService],
           localite: newSite,
           message: newDesc,
           updated_at: new Date().toISOString()
         }).eq('id', qId);
+        if (!error) updated = true;
+        else console.warn('[Supabase Update Quote]', error);
       } catch (err) {
         console.warn('[Supabase Update Quote]', err);
       }
     }
 
-    // 2. Mise à jour LocalStorage
-    try {
-      const stored = localStorage.getItem('JBF_DEVIS_LOCAL');
-      if (stored) {
-        let list = JSON.parse(stored);
-        list = list.map(item => {
-          if (String(item.id) === String(qId)) {
-            return {
-              ...item,
-              services: [newService],
-              service: newService,
-              localite: newSite,
-              site: newSite,
-              message: newDesc
-            };
-          }
-          return item;
-        });
-        localStorage.setItem('JBF_DEVIS_LOCAL', JSON.stringify(list));
-      }
-    } catch (_) {}
-
     if (saveBtn) {
       saveBtn.disabled = false;
       saveBtn.innerHTML = '<i class="bi bi-check-circle"></i> Enregistrer les Modifications';
+    }
+
+    if (!updated) {
+      window.clientCore.showToast("La mise à jour du devis a échoué. Réessayez.", 'error');
+      return;
     }
 
     window.clientCore.closeModal('editQuoteModal');
@@ -990,25 +946,21 @@
       return;
     }
 
-    // 1. Supabase
     const sb = getSb();
+    let deleted = false;
     if (sb) {
       try {
-        await sb.from('demandes_devis').delete().eq('id', quoteId);
+        const { error } = await sb.from('demandes_devis').delete().eq('id', quoteId);
+        if (!error) deleted = true;
+        else console.warn('[Supabase Delete Quote]', error);
       } catch (err) {
         console.warn('[Supabase Delete Quote]', err);
       }
     }
-
-    // 2. LocalStorage
-    try {
-      const stored = localStorage.getItem('JBF_DEVIS_LOCAL');
-      if (stored) {
-        let list = JSON.parse(stored);
-        list = list.filter(item => String(item.id) !== String(quoteId));
-        localStorage.setItem('JBF_DEVIS_LOCAL', JSON.stringify(list));
-      }
-    } catch (_) {}
+    if (!deleted) {
+      window.clientCore.showToast("La suppression du devis a échoué. Réessayez.", 'error');
+      return;
+    }
 
     loadClientQuotes();
     window.clientCore.showToast('Devis supprimé avec succès.', 'info');

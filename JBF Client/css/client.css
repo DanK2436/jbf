@@ -1521,6 +1521,13 @@ textarea.form-control {
   .fab-devis { right: 12px; bottom: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
+html.jbf-3d-disabled #hero3DCanvas,
+html.jbf-3d-disabled .hero-3d-canvas,
+html.jbf-3d-disabled #auth3DCanvas,
+html.jbf-3d-disabled #clientBanner3DCanvas {
+  display: none !important;
+}
+
   html { scroll-behavior: auto !important; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

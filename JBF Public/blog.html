@@ -364,7 +364,7 @@
 </section>
 
 <!-- MAIN CONTENT -->
-<section style="background: var(--gray-light); padding: 4.5rem 0 6rem;">
+<section data-cms-section="section_actualites_blog" style="background: var(--gray-light); padding: 4.5rem 0 6rem;">
   <div class="container">
 
     <!-- Dynamic Featured Article Container -->
@@ -705,7 +705,27 @@ async function loadBlogFromDB() {
   const seenKeys = new Set();
   const cleanList = [];
 
+  function isPublishedArticle(row) {
+    if (!row) return false;
+    const statut = String(row.statut || '').toLowerCase().trim();
+    if (['brouillon', 'draft', 'archive', 'archivee', 'archivé', 'depublie', 'dépublié', 'unpublished'].includes(statut)) {
+      return false;
+    }
+    if (row.publie === false || row.publie === 'false' || row.est_publie === false || row.est_publie === 'false') {
+      return false;
+    }
+    if (row.publie === true || row.publie === 'true' || row.est_publie === true || row.est_publie === 'true') {
+      return true;
+    }
+    if (statut === 'publie' || statut === 'publié' || statut === 'published') {
+      return true;
+    }
+    // Anciennes lignes sans drapeau : visibles par défaut
+    return !statut;
+  }
+
   for (const row of fetched) {
+    if (!isPublishedArticle(row)) continue;
     const title = (row.titre || row.title || '').trim();
     if (!title) continue;
     const normKey = title.toLowerCase().replace(/[^a-z0-9]/g, '');

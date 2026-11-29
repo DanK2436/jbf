@@ -14,6 +14,9 @@ jobs:
       - name: Contrôle palette, loader et diaporama
         run: |
           node --check "JBF Public/js/hero-slideshow.js"
+          node --check "JBF Public/js/cms-sync.js"
+          node --check "JBF Public/js/shared.js"
+          node --check "JBF Public/js/home-feed.js"
           python3 - <<'PY'
           from pathlib import Path
           css = Path("JBF Public/css/main.css").read_text(encoding="utf-8")

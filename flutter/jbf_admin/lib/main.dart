@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'config/app_config.dart';
 import 'services/auth_service.dart';
 import 'theme/app_theme.dart';
+import 'theme/app_layout.dart';
 import 'screens/splash_screen.dart';
 
 void main() async {
@@ -31,6 +32,12 @@ class JbfAdminApp extends StatelessWidget {
       title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      builder: (context, child) {
+        return MediaQuery(
+          data: AppLayout.clampText(MediaQuery.of(context)),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: initialScreen,
     );
   }

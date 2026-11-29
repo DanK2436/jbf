@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/auth_service.dart';
-import '../services/otp_service.dart';
 import 'admin_main_screen.dart';
 import 'otp_screen.dart';
 
@@ -34,51 +33,56 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
 
-    if (res['success'] == true) {
-      // Contrôle OTP réservé à l'administrateur principal avec email configuré dans le logiciel
-      final configuredEmail = await OtpService().getConfiguredOtpEmail();
-
-      if (configuredEmail == null || configuredEmail.isEmpty) {
-        // À la première connexion (ou si aucun email OTP n'a encore été ajouté dans le logiciel) :
-        // Ne demande pas d'OTP et ouvre directement la session administrateur.
-        await widget.authService.completeLogin();
-        if (!mounted) return;
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) => AdminMainScreen(authService: widget.authService),
-          ),
-        );
-      } else {
-        // Dès qu'un email a été configuré dans le logiciel : envoi du code OTP obligatoire
-        if (!mounted) return;
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => OtpScreen(
-              authService: widget.authService,
-              initialEmail: configuredEmail,
-            ),
-          ),
-        );
-        setState(() => _isLoading = false);
-      }
-    } else {
+    if (res['success'] != true) {
       setState(() {
         _isLoading = false;
         _errorMessage = res['error'] ?? 'Identifiants invalides';
       });
+      return;
     }
+
+    final user = widget.authService.currentUser;
+    if (user != null && user.isSousAdmin) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => AdminMainScreen(authService: widget.authService),
+        ),
+      );
+      return;
+    }
+
+    if (user != null && user.isGeneralAdmin) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OtpScreen(authService: widget.authService),
+        ),
+      );
+      setState(() => _isLoading = false);
+      return;
+    }
+
+    await widget.authService.logout();
+    setState(() {
+      _isLoading = false;
+      _errorMessage = 'Rôle administrateur non reconnu pour cette application.';
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final isSmall = MediaQuery.sizeOf(context).width < 450;
+    final outerPad = isSmall ? 16.0 : 24.0;
+    final innerPad = isSmall ? 20.0 : 32.0;
+
     return Scaffold(
       backgroundColor: const Color(0xFFEFEFF2),
-      body: Center(
+      body: SafeArea(
+        child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
+          padding: EdgeInsets.fromLTRB(outerPad, outerPad, outerPad, outerPad + MediaQuery.viewInsetsOf(context).bottom),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 440),
-            padding: const EdgeInsets.all(32.0),
+            padding: EdgeInsets.all(innerPad),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
@@ -191,7 +195,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 // Password field
                 const Text(
-                  'Mot de Passe Maître',
+                  'Mot de passe',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                 ),
                 const SizedBox(height: 6),
@@ -242,7 +246,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Portail officiel Direction JBF SERVICES SARL. La configuration de l\'email OTP s\'effectue à l\'intérieur de votre espace d\'administration.',
+                          "Portail officiel Direction JBF SERVICES SARL. L'administrateur général confirme ensuite sa connexion par un code OTP envoyé à son e-mail Auth. Un sous-admin n'est pas soumis à cette étape.",
                           style: TextStyle(fontSize: 11, color: Colors.grey.shade800),
                         ),
                       ),
@@ -252,6 +256,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

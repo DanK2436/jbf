@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/client_models.dart';
+import 'auth_service.dart';
 
 class ClientDataService {
   static final ClientDataService _instance = ClientDataService._internal();
@@ -22,7 +23,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 6));
 
@@ -65,7 +66,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal',
         },
@@ -100,7 +101,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?id=eq.$id'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal',
         },
@@ -139,7 +140,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?id=eq.$id'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 6));
     } catch (_) {}
@@ -157,7 +158,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/missions?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 6));
 
@@ -181,17 +182,15 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 6));
 
       if (res.statusCode == 200) {
         final List<dynamic> list = jsonDecode(res.body);
-        if (list.isNotEmpty) {
-          final items = list.map((json) => ClientFacture.fromJson(json)).toList();
-          _cachedFactures = items;
-          return items;
-        }
+        final items = list.map((json) => ClientFacture.fromJson(Map<String, dynamic>.from(json))).toList();
+        _cachedFactures = items;
+        return items;
       }
     } catch (_) {}
 
@@ -205,7 +204,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/avis_clients?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 6));
 
@@ -243,7 +242,7 @@ class ClientDataService {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/avis_clients'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
           'Prefer': 'return=minimal',
         },

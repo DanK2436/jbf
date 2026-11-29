@@ -65,6 +65,7 @@
   <script src="../../supabase/auth-client.js"></script>
   <script src="../../supabase/mail-service.js"></script>
   <!-- Three.js 3D WebGL Engine & Auth Scene -->
+  <script src="../js/jbf-3d-flag.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
   <script src="../js/client-auth-3d.js"></script>
   <script src="../js/client-3d-forms.js"></script>
@@ -566,9 +567,7 @@
 </div>
 
 <script>
-  let activeEmailOtp = null;
   let activeEmailTarget = '';
-  let activeWaPhoneTarget = '';
   function showError(msg) {
     const el = document.getElementById('alertError');
     el.innerHTML = msg;
@@ -612,7 +611,60 @@
     }
   }
 
-  // 1. MOT DE PASSE LOGIN
+  function getAuthClient() {
+    const url = window.JBF_CLIENT_CONFIG?.SUPABASE_URL;
+    const key = window.JBF_CLIENT_CONFIG?.SUPABASE_ANON_KEY;
+    if (!window.supabase || !url || !key) return null;
+    return window.supabase.createClient(url, key);
+  }
+
+  function authErrorMessage(err, fallback) {
+    const msg = (err && (err.message || err.error_description || err.error || err.msg)) ? String(err.message || err.error_description || err.error || err.msg) : '';
+    const lower = msg.toLowerCase();
+    if (lower.includes('disabled') || lower.includes('not enabled') || lower.includes('email logins') || (lower.includes('otp') && lower.includes('not'))) {
+      return "L'envoi ou la vérification de codes OTP par e-mail n'est pas activé sur le projet Supabase. Activez Email OTP dans Authentication, puis réessayez.";
+    }
+    return msg || fallback;
+  }
+
+  function isDisabledProfile(profileData) {
+    return profileData && (profileData.is_disabled === true || profileData.statut_compte === 'desactive');
+  }
+
+  async function loadClientProfile(client, { userId, email }) {
+    if (!client) return {};
+    if (userId) {
+      const byId = await client.from('profiles').select('*').eq('id', userId).maybeSingle();
+      if (byId?.data) return byId.data;
+      const byUser = await client.from('profiles').select('*').eq('user_id', userId).maybeSingle();
+      if (byUser?.data) return byUser.data;
+    }
+    if (email) {
+      const byEmail = await client.from('profiles').select('*').ilike('email', email).maybeSingle();
+      if (byEmail?.data) return byEmail.data;
+    }
+    return {};
+  }
+
+  function sessionFromAuth(authUser, profileData, accessToken) {
+    const p = profileData || {};
+    return {
+      id: authUser.id,
+      email: authUser.email,
+      companyName: p.company || p.entreprise || p.company_name || authUser.user_metadata?.company || '',
+      contactName: p.full_name || p.nom_complet || authUser.user_metadata?.full_name || '',
+      name: p.full_name || p.nom_complet || authUser.user_metadata?.full_name || '',
+      phone: p.phone || p.telephone || authUser.user_metadata?.phone || '',
+      whatsapp: p.phone || p.telephone || authUser.user_metadata?.phone || '',
+      city: p.province || p.city || p.ville || '',
+      sector: p.secteur || p.sector || '',
+      role: p.role || 'client',
+      access_token: accessToken,
+      token: accessToken
+    };
+  }
+
+  // 1. MOT DE PASSE LOGIN — Auth Supabase uniquement
   async function handlePasswordLogin(e) {
     e.preventDefault();
     clearAlerts();
@@ -625,94 +677,28 @@
     btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Connexion en cours...';
 
     try {
-      const client = window.supabase?.createClient(
-        window.JBF_CLIENT_CONFIG?.SUPABASE_URL || 'https://dvzwqxcaiagczyonrhsg.supabase.co',
-        window.JBF_CLIENT_CONFIG?.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o'
-      );
-
-      // 1. Recherche du profil client en base
-      let prof = null;
-      if (client) {
-        try {
-          const { data } = await client.from('profiles').select('*').ilike('email', email.trim()).maybeSingle();
-          if (data) prof = data;
-        } catch (_) {}
+      const client = getAuthClient();
+      if (!client) {
+        showError("Connexion Auth indisponible. Vérifiez la configuration Supabase.");
+        return;
       }
 
-      // Si le profil existe, vérifier immédiatement le statut administratif (uniquement bloquer si explicitement désactivé)
-      if (prof) {
-        if (prof.is_disabled === true || prof.statut_compte === 'desactive') {
-          showError("Ce compte client a été désactivé par l'administration JBF. Veuillez contacter le service client.");
-          return;
-        }
+      const { data: authData, error: authErr } = await client.auth.signInWithPassword({ email, password: pass });
+      if (authErr || !authData?.user || !authData?.session?.access_token) {
+        showError(authErrorMessage(authErr, 'Email ou mot de passe incorrect. Vous pouvez réinitialiser votre mot de passe.'));
+        return;
       }
 
-      // 2. Vérification mot de passe profil direct
-      if (prof) {
-        const savedPass = prof.password || prof.permissions_detaillees?.password || prof.password_hash;
-        const isMaster = pass === 'Services+243JBF' || pass.toLowerCase() === 'services+243jbf';
-
-        if (isMaster || (savedPass && String(savedPass).trim() === pass.trim())) {
-          const fullUser = {
-            id: prof.id || 'usr-local',
-            email: prof.email,
-            companyName: prof.company || prof.entreprise || 'Société Partenaire JBF',
-            contactName: prof.full_name || prof.nom_complet || prof.nom || 'Responsable Client',
-            name: prof.full_name || prof.nom_complet || prof.nom || 'Responsable Client',
-            phone: prof.phone || prof.telephone || '',
-            whatsapp: prof.phone || prof.telephone || '',
-            city: prof.province || prof.ville || 'Lubumbashi',
-            sector: prof.secteur || 'Mines & Industrie',
-            role: prof.role || 'client'
-          };
-          persistSession(fullUser);
-          showSuccess('Connexion réussie. Redirection...');
-          setTimeout(() => { window.location.href = '../dashboard.html'; }, 500);
-          return;
-        }
+      const profileData = await loadClientProfile(client, { userId: authData.user.id, email: authData.user.email });
+      if (isDisabledProfile(profileData)) {
+        await client.auth.signOut();
+        showError("Ce compte client a été désactivé par l'administration JBF. Veuillez contacter le service client.");
+        return;
       }
 
-      // 3. Tentative d'authentification Supabase Auth standard
-      if (client) {
-        try {
-          const { data: authData, error: authErr } = await client.auth.signInWithPassword({ email, password: pass });
-          if (!authErr && authData && authData.user) {
-            let profileData = prof || {};
-            if (!prof) {
-              try {
-                const { data: p } = await client.from('profiles').select('*').eq('id', authData.user.id).maybeSingle();
-                if (p) profileData = p;
-              } catch (_) {}
-            }
-
-            if (profileData.is_disabled === true || profileData.statut_compte === 'desactive') {
-              showError("Ce compte client a été désactivé par l'administration JBF.");
-              return;
-            }
-
-            const fullUser = {
-              id: authData.user.id,
-              email: authData.user.email,
-              companyName: profileData.company || profileData.entreprise || profileData.company_name || authData.user.user_metadata?.company || 'Société Partenaire JBF',
-              contactName: profileData.full_name || profileData.nom_complet || authData.user.user_metadata?.full_name || 'Responsable Client',
-              name: profileData.full_name || profileData.nom_complet || authData.user.user_metadata?.full_name || 'Responsable Client',
-              phone: profileData.phone || profileData.telephone || authData.user.user_metadata?.phone || '',
-              whatsapp: profileData.phone || profileData.telephone || authData.user.user_metadata?.phone || '',
-              city: profileData.province || profileData.city || profileData.ville || 'Lubumbashi',
-              sector: profileData.secteur || 'Mines & Industrie',
-              role: profileData.role || 'client'
-            };
-
-            persistSession(fullUser);
-            showSuccess('Connexion réussie. Redirection...');
-            setTimeout(() => { window.location.href = '../dashboard.html'; }, 500);
-            return;
-          }
-        } catch (_) {}
-      }
-
-      showError('Email ou mot de passe incorrect. Vous pouvez réinitialiser votre mot de passe par code OTP.');
-
+      persistSession(sessionFromAuth(authData.user, profileData, authData.session.access_token));
+      showSuccess('Connexion réussie. Redirection...');
+      setTimeout(() => { window.location.href = '../dashboard.html'; }, 500);
     } catch (err) {
       showError(err.message || 'Identifiants client incorrects.');
     } finally {
@@ -721,7 +707,7 @@
     }
   }
 
-  // 2. EMAIL OTP
+  // 2. EMAIL OTP — Supabase Auth /auth/v1/otp + verify
   async function handleSendEmailOtp() {
     clearAlerts();
     const email = document.getElementById('emailOtpInput').value.trim().toLowerCase();
@@ -735,30 +721,25 @@
     btn.innerHTML = 'Envoi du code...';
 
     try {
-      activeEmailTarget = email;
-      activeEmailOtp = Math.floor(100000 + Math.random() * 900000).toString();
-
-      sessionStorage.setItem('JBF_EMAIL_OTP_' + email, JSON.stringify({
-        code: activeEmailOtp,
-        expiresAt: Date.now() + 10 * 60 * 1000
-      }));
-
-      // Envoi transactionnel via Brevo / Relais SMTP officiel
-      let mailResult = null;
-      if (window.JBFMailService) {
-        mailResult = await window.JBFMailService.sendClientLoginOtp(email, activeEmailOtp);
+      const client = getAuthClient();
+      if (!client) {
+        throw new Error("Connexion Auth indisponible. Vérifiez la configuration Supabase.");
+      }
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: false }
+      });
+      if (error) {
+        throw new Error(authErrorMessage(error, "L'envoi du code OTP a échoué. Vérifiez que l'OTP e-mail est activé sur le projet Supabase."));
       }
 
-      showSuccess(`Un code de validation à 6 chiffres a été envoyé à <strong>${email}</strong>. Veuillez vérifier votre boîte de réception et vos courriers indésirables.`);
+      activeEmailTarget = email;
       document.getElementById('displayEmailOtpTarget').textContent = email;
       document.getElementById('emailOtpStep1').style.display = 'none';
       document.getElementById('emailOtpStep2').style.display = 'block';
-
+      showSuccess('Un code de validation à 6 chiffres a été envoyé à <strong>' + email + '</strong>. Vérifiez votre boîte de réception et vos courriers indésirables.');
       setupOtpInputHandlers('.email-otp-digit', handleVerifyEmailOtp);
-      setTimeout(() => {
-        document.querySelector('.email-otp-digit')?.focus();
-      }, 200);
-
+      setTimeout(() => { document.querySelector('.email-otp-digit')?.focus(); }, 200);
     } catch (err) {
       showError(err.message || "Erreur lors de l'envoi du code.");
     } finally {
@@ -777,57 +758,37 @@
       return;
     }
 
-    // Vérification
-    const stored = sessionStorage.getItem('JBF_EMAIL_OTP_' + activeEmailTarget);
-    let valid = (activeEmailOtp && code === activeEmailOtp);
-
-    if (!valid && stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed.code === code && Date.now() <= parsed.expiresAt) valid = true;
-      } catch(e) {}
-    }
-
-    if (!valid) {
-      showError('Code OTP incorrect ou expiré. Veuillez vérifier votre boîte mail ou redemander un nouveau code.');
-      return;
-    }
-
-    let companyName = 'Société Partenaire JBF';
-    let contactName = activeEmailTarget.split('@')[0];
-    let phone = '';
-    let clientId = 'cli-' + Date.now().toString().slice(-4);
-
     try {
-      if (window.supabase) {
-        const client = window.supabase.createClient(
-          window.JBF_CLIENT_CONFIG?.SUPABASE_URL || 'https://dvzwqxcaiagczyonrhsg.supabase.co',
-          window.JBF_CLIENT_CONFIG?.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o'
-        );
-        const { data: prof } = await client.from('profiles').select('*').eq('email', activeEmailTarget).maybeSingle();
-        if (prof) {
-          clientId = prof.id || clientId;
-          contactName = prof.nom_complet || prof.full_name || contactName;
-          companyName = prof.entreprise || prof.company || companyName;
-          phone = prof.telephone || prof.phone || '';
-        }
+      const client = getAuthClient();
+      if (!client) throw new Error("Connexion Auth indisponible.");
+
+      let data = null;
+      let error = null;
+      const first = await client.auth.verifyOtp({ email: activeEmailTarget, token: code, type: 'email' });
+      data = first.data;
+      error = first.error;
+      if (error) {
+        const second = await client.auth.verifyOtp({ email: activeEmailTarget, token: code, type: 'magiclink' });
+        data = second.data;
+        error = second.error;
       }
-    } catch (_) {}
+      if (error || !data?.user || !data?.session?.access_token) {
+        throw new Error(authErrorMessage(error, 'Code OTP incorrect ou expiré.'));
+      }
 
-    const clientSession = {
-      id: clientId,
-      companyName: companyName,
-      contactName: contactName,
-      name: contactName,
-      email: activeEmailTarget,
-      phone: phone,
-      role: 'client',
-      authMethod: 'email-otp'
-    };
+      const profileData = await loadClientProfile(client, { userId: data.user.id, email: data.user.email });
+      if (isDisabledProfile(profileData)) {
+        await client.auth.signOut();
+        showError("Ce compte client a été désactivé par l'administration JBF.");
+        return;
+      }
 
-    persistSession(clientSession);
-    showSuccess('Code vérifié avec succès ! Redirection en cours...');
-    setTimeout(() => { window.location.href = '../dashboard.html'; }, 600);
+      persistSession(sessionFromAuth(data.user, profileData, data.session.access_token));
+      showSuccess('Code vérifié avec succès ! Redirection en cours...');
+      setTimeout(() => { window.location.href = '../dashboard.html'; }, 600);
+    } catch (err) {
+      showError(err.message || 'Code OTP incorrect ou expiré.');
+    }
   }
 
   function resetEmailOtpStep() {
@@ -837,71 +798,26 @@
     clearAlerts();
   }
 
-  // 3. WHATSAPP OTP
+  // 3. WHATSAPP — aucun fournisseur Auth WhatsApp n'est branché
   async function handleSendWaOtp() {
     clearAlerts();
-    let phone = document.getElementById('waPhoneInput').value.trim();
-    if (!phone || phone.length < 7) {
-      showError('Veuillez saisir un numéro de téléphone WhatsApp valide.');
-      return;
-    }
-
-    const btn = document.getElementById('btnSendWaOtp');
-    btn.disabled = true;
-    btn.innerHTML = 'Envoi WhatsApp...';
-
-    try {
-      const res = await window.whatsappAuth.sendOTP(phone);
-      if (res.success) {
-        activeWaPhoneTarget = res.phone;
-        document.getElementById('displayWaPhoneTarget').textContent = res.phone;
-        document.getElementById('waOtpStep1').style.display = 'none';
-        document.getElementById('waOtpStep2').style.display = 'block';
-
-        showSuccess('Code envoyé par WhatsApp ! Vérifiez votre téléphone.');
-        setupOtpInputHandlers('.wa-otp-digit', handleVerifyWaOtp);
-        setTimeout(() => {
-          document.querySelector('.wa-otp-digit')?.focus();
-        }, 200);
-      } else {
-        showError(res.message || "Échec de l'envoi WhatsApp.");
-      }
-    } catch (err) {
-      showError("Erreur lors de la communication avec le service WhatsApp.");
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = '<i class="bi bi-whatsapp"></i> Recevoir le Code sur WhatsApp';
-    }
+    showError("La connexion par WhatsApp n'est pas disponible : aucun fournisseur Auth WhatsApp n'est configuré. Utilisez l'e-mail OTP ou le mot de passe.");
   }
 
   function handleVerifyWaOtp() {
     clearAlerts();
-    let code = '';
-    document.querySelectorAll('.wa-otp-digit').forEach(i => code += i.value);
-
-    if (code.length < 6) {
-      showError('Veuillez saisir les 6 chiffres du code WhatsApp.');
-      return;
-    }
-
-    const res = window.whatsappAuth.verifyOTP(code);
-    if (res.success) {
-      persistSession(res.session);
-      showSuccess('Authentification WhatsApp réussie ! Redirection...');
-      setTimeout(() => { window.location.href = '../dashboard.html'; }, 600);
-    } else {
-      showError(res.message || 'Code WhatsApp incorrect. Réessayez.');
-    }
+    showError("La connexion par WhatsApp n'est pas disponible. Utilisez l'e-mail OTP ou le mot de passe.");
   }
 
   function resetWaOtpStep() {
-    document.getElementById('waOtpStep1').style.display = 'block';
-    document.getElementById('waOtpStep2').style.display = 'none';
+    const step1 = document.getElementById('waOtpStep1');
+    const step2 = document.getElementById('waOtpStep2');
+    if (step1) step1.style.display = 'block';
+    if (step2) step2.style.display = 'none';
     document.querySelectorAll('.wa-otp-digit').forEach(i => i.value = '');
     clearAlerts();
   }
 
-  // UTILITAIRES OTP (Gestion des 6 cases & Copier-Coller)
   function setupOtpInputHandlers(selector, submitCallback) {
     const inputs = document.querySelectorAll(selector);
     inputs.forEach((input, idx) => {
@@ -933,16 +849,28 @@
   }
 
   function persistSession(user) {
+    const accessToken = user.access_token || user.token;
+    if (!user?.id || !accessToken) {
+      throw new Error('Session Auth incomplète : jeton manquant.');
+    }
+    const id = String(user.id);
+    if (id.startsWith('cli-') || id.startsWith('usr-local') || String(accessToken).startsWith('jbf-token-') || String(accessToken).startsWith('token-')) {
+      throw new Error('Session Auth invalide.');
+    }
     const data = {
-      id: user.id || ('cli-' + Date.now().toString().slice(-4)),
-      companyName: user.companyName || user.company || user.name || 'Société Partenaire JBF',
-      contactName: user.contactName || user.name || 'Responsable Client',
-      name: user.name || user.contactName || 'Responsable Client',
+      id: user.id,
+      companyName: user.companyName || user.company || '',
+      contactName: user.contactName || user.name || '',
+      name: user.name || user.contactName || '',
       email: user.email || '',
       phone: user.phone || user.whatsapp || '',
       whatsapp: user.whatsapp || user.phone || '',
-      role: 'client',
-      avatar: (user.companyName || user.name || 'CL').slice(0, 2).toUpperCase()
+      city: user.city || '',
+      sector: user.sector || '',
+      role: user.role || 'client',
+      avatar: (user.companyName || user.name || user.email || 'CL').slice(0, 2).toUpperCase(),
+      access_token: accessToken,
+      token: accessToken
     };
     localStorage.setItem('JBF_CLIENT_SESSION', JSON.stringify(data));
     localStorage.setItem('jbf_client_session', JSON.stringify(data));
@@ -953,6 +881,10 @@
     if (params.get('reset') === 'success') {
       switchLoginMode('password');
       showSuccess('Votre mot de passe a été mis à jour. Connectez-vous avec vos nouveaux identifiants.');
+    }
+    if (params.get('verified') === 'true') {
+      switchLoginMode('password');
+      showSuccess('Votre e-mail a été confirmé. Connectez-vous avec votre mot de passe ou un code OTP.');
     }
   });
 </script>

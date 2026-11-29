@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
-import '../services/otp_service.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -45,19 +44,32 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
 
     try {
-      final res = await OtpService().sendOtpEmail(email);
+      final res = await http.post(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/recover'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'email': email}),
+      ).timeout(const Duration(seconds: 8));
       if (!mounted) return;
-
-      setState(() {
-        _isLoading = false;
-        _step = 2;
-        _successMessage = res['warning'] ?? 'Un code OTP à 6 chiffres a été envoyé par email via Brevo à $email.';
-      });
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        setState(() {
+          _isLoading = false;
+          _step = 2;
+          _successMessage = 'Si un compte Auth existe pour $email, un code ou un lien de récupération a été envoyé.';
+        });
+      } else {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'L\'envoi de la récupération Auth a échoué (HTTP ${res.statusCode}).';
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Erreur lors de l\'envoi de l\'email : $e';
+        _errorMessage = 'Impossible de joindre le serveur d\'authentification.';
       });
     }
   }
@@ -87,50 +99,67 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _errorMessage = null;
     });
 
-    final isValid = OtpService().verifyOtp(code);
-    if (!isValid) {
+    try {
+      final email = _emailController.text.trim().toLowerCase();
+      final verifyRes = await http.post(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/verify'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'type': 'recovery',
+          'email': email,
+          'token': code,
+        }),
+      ).timeout(const Duration(seconds: 8));
+
+      if (verifyRes.statusCode != 200) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Code de récupération Auth invalide ou expiré.';
+        });
+        return;
+      }
+
+      final authData = jsonDecode(verifyRes.body);
+      final accessToken = (authData['access_token'] ?? '').toString();
+      if (accessToken.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Impossible d\'ouvrir une session de récupération Auth.';
+        });
+        return;
+      }
+
+      final upd = await http.put(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer $accessToken',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'password': newPass}),
+      ).timeout(const Duration(seconds: 8));
+
+      if (upd.statusCode < 200 || upd.statusCode >= 300) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Le mot de passe Auth n\'a pas pu être mis à jour (HTTP ${upd.statusCode}).';
+        });
+        return;
+      }
+    } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Code OTP incorrect ou expiré (validité 10 minutes).';
+        _errorMessage = 'Impossible de joindre le serveur d\'authentification.';
       });
       return;
     }
-
-    // Mise à jour dans profiles et admin_accounts
-    final email = _emailController.text.trim().toLowerCase();
-    try {
-      await http.patch(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?email=eq.$email'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'permissions_detaillees': {
-            'password': newPass,
-            'updated_via_otp': true,
-            'role': 'admin',
-            'reset_at': DateTime.now().toIso8601String(),
-          },
-        }),
-      );
-    } catch (_) {}
-
-    try {
-      await http.patch(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=eq.$email'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'password': newPass,
-          'password_hash': newPass,
-        }),
-      );
-    } catch (_) {}
 
     if (!mounted) return;
     setState(() {
@@ -144,17 +173,24 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFEFEFF2),
       appBar: AppBar(
-        title: const Text('Récupération Compte Admin (OTP Brevo)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: const Text('Récupération Compte Admin (Auth Supabase)', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         backgroundColor: Colors.white,
         foregroundColor: AppConfig.blackText,
         elevation: 0,
       ),
-      body: Center(
+      body: SafeArea(
+        top: false,
+        child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.fromLTRB(
+            MediaQuery.sizeOf(context).width < 450 ? 16 : 24,
+            MediaQuery.sizeOf(context).width < 450 ? 16 : 24,
+            MediaQuery.sizeOf(context).width < 450 ? 16 : 24,
+            (MediaQuery.sizeOf(context).width < 450 ? 16 : 24) + MediaQuery.viewInsetsOf(context).bottom,
+          ),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 460),
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 450 ? 20 : 32),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
@@ -169,6 +205,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
             child: _buildCurrentStep(),
           ),
+        ),
         ),
       ),
     );
@@ -204,7 +241,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Recevez un code de vérification OTP à 6 chiffres par email via Brevo pour définir un nouveau mot de passe.',
+          'Recevez un code de vérification par e-mail (récupération Auth Supabase) pour définir un nouveau mot de passe.',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
         ),
@@ -236,7 +273,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           onPressed: _isLoading ? null : _handleSendOtp,
           child: _isLoading
               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-              : const Text('Envoyer le Code OTP Brevo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              : const Text('Envoyer le code de récupération', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
         ),
       ],
     );

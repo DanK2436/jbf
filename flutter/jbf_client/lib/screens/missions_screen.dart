@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../models/client_models.dart';
 import '../services/client_data_service.dart';
+import '../services/auth_service.dart';
 
 class MissionsScreen extends StatefulWidget {
   final ClientUser client;
@@ -34,12 +35,18 @@ class _MissionsScreenState extends State<MissionsScreen> {
     // Charger les étapes réelles pour chaque mission
     for (var m in list) {
       try {
-        final url = '${AppConfig.apiBaseUrl}/client/missions/${m.id}/progression';
-        final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
+        final url = '${AppConfig.supabaseUrl}/rest/v1/mission_etapes?mission_id=eq.${m.id}&order=ordre_etape.asc';
+        final res = await http.get(
+          Uri.parse(url),
+          headers: {
+            'apikey': AppConfig.supabaseAnonKey,
+            'Authorization': AuthService.restHeaders()['Authorization']!,
+          },
+        ).timeout(const Duration(seconds: 6));
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body);
-          if (data['etapes'] != null) {
-            _missionsEtapes[m.id] = (data['etapes'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+          if (data is List) {
+            _missionsEtapes[m.id] = data.map((e) => Map<String, dynamic>.from(e)).toList();
           }
         }
       } catch (_) {}

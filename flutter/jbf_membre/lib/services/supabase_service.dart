@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'auth_service.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../models/membre_models.dart';
@@ -9,12 +10,7 @@ class SupabaseService {
   SupabaseService._internal();
 
   static const String _baseUrl = '${AppConfig.supabaseUrl}/rest/v1';
-  static const Map<String, String> _headers = {
-    'apikey': AppConfig.supabaseAnonKey,
-    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-    'Content-Type': 'application/json',
-    'Prefer': 'return=representation',
-  };
+  Map<String, String> get _headers => AuthService.restHeaders();
 
   // -------------------------------------------------------------
   // MISSIONS DU MEMBRE
@@ -74,9 +70,16 @@ class SupabaseService {
   // -------------------------------------------------------------
   Future<List<PointageRecord>> fetchPointages({String? matricule}) async {
     try {
-      String url = '$_baseUrl/pointages?select=*&order=date_heure.desc';
-      if (matricule != null && matricule.isNotEmpty) {
-        url = '$_baseUrl/pointages?matricule=eq.$matricule&order=date_heure.desc';
+      final user = AuthService.instance?.currentUser;
+      final mat = (matricule != null && matricule.isNotEmpty) ? matricule : user?.matricule;
+      final userId = user?.id;
+      String url;
+      if (mat != null && mat.isNotEmpty) {
+        url = '$_baseUrl/pointages?matricule=eq.${Uri.encodeComponent(mat)}&order=date_heure.desc';
+      } else if (userId != null && userId.isNotEmpty) {
+        url = '$_baseUrl/pointages?or=(user_id.eq.${Uri.encodeComponent(userId)},agent_id.eq.${Uri.encodeComponent(userId)})&order=date_heure.desc';
+      } else {
+        return [];
       }
       final res = await http.get(Uri.parse(url), headers: _headers);
       if (res.statusCode == 200) {
@@ -85,13 +88,13 @@ class SupabaseService {
               id: j['id']?.toString() ?? '',
               dateHeure: DateTime.tryParse(j['date_heure'] ?? '') ?? DateTime.now(),
               typePointage: j['type_pointage'] ?? 'entree',
-              siteLieu: j['site_lieu'] ?? 'RDC',
-              latitude: (j['latitude'] as num?)?.toDouble() ?? -10.7183,
-              longitude: (j['longitude'] as num?)?.toDouble() ?? 25.4729,
-              ipAddress: j['ip_address'] ?? '127.0.0.1',
+              siteLieu: (j['site_lieu'] ?? '').toString(),
+              latitude: (j['latitude'] as num?)?.toDouble() ?? 0,
+              longitude: (j['longitude'] as num?)?.toDouble() ?? 0,
+              ipAddress: (j['ip_address'] ?? '').toString(),
               isVpn: j['is_vpn'] == true,
-              statutValidation: j['statut_validation'] ?? 'valide',
-              heuresNormales: (j['heures_normales'] as num?)?.toDouble() ?? 8.0,
+              statutValidation: (j['statut_validation'] ?? '').toString(),
+              heuresNormales: (j['heures_normales'] as num?)?.toDouble() ?? 0.0,
               heuresSup: (j['heures_supplementaires'] as num?)?.toDouble() ?? 0.0,
             )).toList();
       }
@@ -109,39 +112,50 @@ class SupabaseService {
   }) async {
     try {
       final now = DateTime.now();
-      final body = {
+      final userId = AuthService.instance?.currentUser?.id;
+      final body = <String, dynamic>{
         'agent_nom': agentNom,
         'matricule': matricule,
         'site_lieu': siteLieu,
         'type_pointage': typePointage,
         'date_heure': now.toIso8601String(),
-        'latitude': -10.7183,
-        'longitude': 25.4729,
-        'precision_gps': 8.5,
-        'ip_address': '105.101.44.12 (Airtel RDC)',
-        'is_vpn': false,
-        'statut_validation': 'valide',
-        'heures_normales': typePointage == 'sortie' ? 8.0 : 0.0,
-        'heures_supplementaires': 0.0,
       };
+      if (userId != null && userId.isNotEmpty) {
+        body['user_id'] = userId;
+      }
+      // Pas de GPS, IP, VPN, durée ou id inventés : seules les valeurs réellement saisies sont enregistrées.
 
       final res = await http.post(
         Uri.parse('$_baseUrl/pointages'),
-        headers: _headers,
+        headers: {
+          ..._headers,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=representation',
+        },
         body: jsonEncode(body),
       );
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
+        String id = '';
+        String statut = '';
+        try {
+          final decoded = jsonDecode(res.body);
+          final row = decoded is List && decoded.isNotEmpty ? decoded.first : (decoded is Map ? decoded : null);
+          if (row is Map) {
+            id = row['id']?.toString() ?? '';
+            statut = (row['statut_validation'] ?? '').toString();
+          }
+        } catch (_) {}
         return PointageRecord(
-          id: 'PT-NEW',
+          id: id,
           dateHeure: now,
           typePointage: typePointage,
           siteLieu: siteLieu,
-          latitude: -10.7183,
-          longitude: 25.4729,
-          ipAddress: '105.101.44.12 (Airtel RDC)',
+          latitude: 0,
+          longitude: 0,
+          ipAddress: '',
           isVpn: false,
-          statutValidation: 'valide',
+          statutValidation: statut,
         );
       }
     } catch (e) {
@@ -153,10 +167,23 @@ class SupabaseService {
   // -------------------------------------------------------------
   // DEMANDES DE CONGÉS
   // -------------------------------------------------------------
-  Future<List<LeaveRequest>> fetchLeaves({String? agentNom}) async {
+  Future<List<LeaveRequest>> fetchLeaves({String? agentNom, String? agentId, String? matricule}) async {
     try {
+      final user = AuthService.instance?.currentUser;
+      final nom = (agentNom != null && agentNom.isNotEmpty) ? agentNom : user?.fullName;
+      final mat = (matricule != null && matricule.isNotEmpty) ? matricule : user?.matricule;
+      final id = (agentId != null && agentId.isNotEmpty) ? agentId : user?.id;
+      final filters = <String>[];
+      if (nom != null && nom.isNotEmpty) {
+        filters.add('agent_nom.eq.${Uri.encodeComponent(nom)}');
+        filters.add('membre_nom.eq.${Uri.encodeComponent(nom)}');
+      }
+      if (id != null && id.isNotEmpty) {
+        filters.add('membre_id.eq.${Uri.encodeComponent(id)}');
+      }
+      if (filters.isEmpty) return [];
       final res = await http.get(
-        Uri.parse('$_baseUrl/demandes_conges?select=*&order=created_at.desc'),
+        Uri.parse('$_baseUrl/demandes_conges?or=(${filters.join(',')})&select=*&order=created_at.desc'),
         headers: _headers,
       );
       if (res.statusCode == 200) {

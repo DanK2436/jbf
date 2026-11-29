@@ -972,6 +972,53 @@
   /* ======================================================
       ÉTAPE 3 -> Inscription Supabase avec OTP automatique
       ====================================================== */
+  async function publicProfileEmailExists(email) {
+    if (!supabase) return false;
+    const { data, error } = await supabase.from('profiles').select('id').ilike('email', email).limit(1);
+    if (error) return false;
+    return Array.isArray(data) && data.length > 0;
+  }
+
+  function signupLooksExisting(data, error) {
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('already') || msg.includes('registered') || msg.includes('exists') || msg.includes('déjà')) return true;
+    }
+    const identities = data && data.user && data.user.identities;
+    if (data && data.user && Array.isArray(identities) && identities.length === 0) return true;
+    return false;
+  }
+
+  async function insertPublicClientProfile(userId, email, name) {
+    if (!supabase || !userId) return { ok: false, error: 'Auth indisponible.' };
+    const byId = await supabase.from('profiles').select('id').eq('id', userId).maybeSingle();
+    if (byId.data) return { ok: true, already: true };
+    const byEmail = await supabase.from('profiles').select('id').ilike('email', email).maybeSingle();
+    if (byEmail.data) return { ok: false, error: 'Un compte existe déjà avec cette adresse.' };
+    const { error } = await supabase.from('profiles').insert([{
+      id: userId,
+      user_id: userId,
+      email: email,
+      full_name: name || '',
+      nom_complet: name || '',
+      role: 'client',
+      statut: 'actif',
+      statut_compte: 'actif',
+      is_disabled: false,
+      is_verified: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    }]);
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('duplicate') || msg.includes('unique') || msg.includes('already')) {
+        return { ok: false, error: 'Un compte existe déjà avec cette adresse.' };
+      }
+      return { ok: false, error: error.message || "Impossible d'enregistrer le profil." };
+    }
+    return { ok: true };
+  }
+
   async function sendOtpViaSupabase() {
     const email = document.getElementById('s1_email').value.trim();
     const pwd = document.getElementById('s3_pwd').value;
@@ -991,18 +1038,34 @@
     btn.textContent = "Inscription en cours...";
 
     try {
-      // Inscription Supabase - envoie automatiquement l'email OTP
+      const cleanEmail = email.toLowerCase();
+      if (await publicProfileEmailExists(cleanEmail)) {
+        throw new Error('Un compte existe déjà avec cette adresse.');
+      }
+
+      const fullName = document.getElementById('s1_nom').value.trim();
       const { data, error } = await supabase.auth.signUp({
-        email: email,
+        email: cleanEmail,
         password: pwd,
         options: {
           data: {
-            name: document.getElementById('s1_nom').value.trim()
+            name: fullName,
+            full_name: fullName,
+            role: 'client'
           }
         }
       });
 
-      if (error) throw new Error(error.message || 'Erreur inscription');
+      if (signupLooksExisting(data, error)) {
+        throw new Error('Un compte existe déjà avec cette adresse.');
+      }
+      if (error) throw new Error(error.message || "Impossible d'enregistrer le compte.");
+      if (!data || !data.user || !data.user.id) {
+        throw new Error("Supabase Auth n'a pas renvoyé d'identifiant utilisateur.");
+      }
+
+      const inserted = await insertPublicClientProfile(data.user.id, cleanEmail, fullName);
+      if (!inserted.ok) throw new Error(inserted.error);
 
       console.log('[Frontend] Utilisateur créé, OTP envoyé par Supabase');
 
@@ -1030,7 +1093,7 @@
 
     } catch (err) {
       console.error("Erreur inscription Supabase:", err);
-      alert("Impossible d'enregistrer le compte. Veuillez réessayer.");
+      alert(err.message || "Impossible d'enregistrer le compte. Veuillez réessayer.");
       btn.disabled = false;
       btn.textContent = "Créer mon compte →";
       return false;
@@ -1077,6 +1140,12 @@
       });
 
       if (error) throw new Error(error.message || 'Code invalide');
+      const { data: sessionData } = await supabase.auth.getSession();
+      const verifiedUser = sessionData && sessionData.session && sessionData.session.user;
+      if (verifiedUser && verifiedUser.id) {
+        const name = document.getElementById('s1_nom').value.trim();
+        await insertPublicClientProfile(verifiedUser.id, email.trim().toLowerCase(), name);
+      }
 
       console.log('[Frontend] Code OTP vérifié avec succès via Supabase');
 

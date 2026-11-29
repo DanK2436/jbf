@@ -5,6 +5,39 @@ import '../config/app_config.dart';
 import '../models/membre_models.dart';
 
 class AuthService {
+  static AuthService? instance;
+  static String? _sharedAccessToken;
+
+  static void setSharedAccessToken(String? token) {
+    final t = (token ?? '').trim();
+    if (t.isNotEmpty && !t.startsWith('token-') && !t.startsWith('jbf-token-')) {
+      _sharedAccessToken = t;
+    } else {
+      _sharedAccessToken = null;
+    }
+  }
+
+  AuthService() {
+    instance = this;
+    setSharedAccessToken(currentAccessToken);
+  }
+
+  static Map<String, String> restHeaders({Map<String, String>? extra}) {
+    final token = _sharedAccessToken ?? instance?.currentAccessToken;
+    final usable = token != null &&
+        token.isNotEmpty &&
+        !token.startsWith('token-') &&
+        !token.startsWith('jbf-token-');
+    final headers = <String, String>{
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${usable ? token! : AppConfig.supabaseAnonKey}',
+      'Content-Type': 'application/json',
+    };
+    if (extra != null) headers.addAll(extra);
+    return headers;
+  }
+
+
   static const String _sessionKey = 'jbf_membre_session_data';
   MembreUser? _currentUser;
   String? _pendingEmail;
@@ -12,17 +45,63 @@ class AuthService {
   MembreUser? get currentUser => _currentUser;
   String? get pendingEmail => _pendingEmail;
   bool get isLoggedIn => _currentUser != null;
+  String? get currentAccessToken => _currentUser?.token;
+
+  bool _isUsableAccessToken(String token) {
+    return token.isNotEmpty && !token.startsWith('token-');
+  }
+
+  bool _isMembreRole(String role) {
+    final r = role.toLowerCase();
+    if (r.isEmpty) return false;
+    if (r.contains('admin') || r.contains('direction') || r == 'client' || r.contains('partenaire')) {
+      return false;
+    }
+    return r.contains('membre') ||
+        r.contains('member') ||
+        r.contains('collaborateur') ||
+        r.contains('agent') ||
+        r.contains('employ') ||
+        r.contains('technicien');
+  }
+
+  Future<bool> _accessTokenIsValid(String token) async {
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 6));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<bool> tryAutoLogin() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_sessionKey);
-      if (jsonStr != null) {
-        final map = jsonDecode(jsonStr);
-        _currentUser = MembreUser.fromJson(map);
-        _verifyAccountStatus();
-        return true;
+      if (jsonStr == null) return false;
+      final map = jsonDecode(jsonStr);
+      final user = MembreUser.fromJson(map);
+      if (!_isUsableAccessToken(user.token) || !_isMembreRole(user.role)) {
+        await logout();
+        return false;
       }
+      final valid = await _accessTokenIsValid(user.token);
+      if (!valid) {
+        await logout();
+        return false;
+      }
+      _currentUser = user;
+      setSharedAccessToken(currentAccessToken);
+      await _refreshProfileFromDatabase();
+      if (_currentUser == null) return false;
+      _verifyAccountStatus();
+      return true;
     } catch (_) {}
     return false;
   }
@@ -61,21 +140,9 @@ class AuthService {
     }
 
     final lowerId = cleanId.toLowerCase();
-    // 0. Sécurité stricte : Les identifiants admin ne passent PAS dans membre
-    final isAdminEmail = lowerId == 'services@admin.jbf' ||
-        lowerId == 'direction@jbf-services.cd' ||
-        lowerId == 'dankande22@gmail.com' ||
-        lowerId == 'ingenieurkande@gmail.com';
-
-    if (isAdminEmail) {
-      return {
-        'success': false,
-        'error': 'Ce compte est réservé à la Direction et aux Administrateurs. Veuillez utiliser l\'application JBF Admin.'
-      };
-    }
 
     try {
-      // Vérifier si le compte appartient à la table des administrateurs
+      // Refus uniquement si le compte figure dans admin_accounts (rôle réel), pas une liste d'e-mails figée.
       try {
         final adminCheck = await http.get(
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=eq.$lowerId&select=email'),
@@ -157,6 +224,19 @@ class AuthService {
           profList = jsonDecode(profRes.body);
         }
 
+        if (profList.isEmpty && userId != null) {
+          final byUserId = await http.get(
+            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?user_id=eq.$userId&select=*'),
+            headers: {
+              'apikey': AppConfig.supabaseAnonKey,
+              'Authorization': 'Bearer $accessToken',
+            },
+          );
+          if (byUserId.statusCode == 200) {
+            profList = jsonDecode(byUserId.body);
+          }
+        }
+
         // Si non trouvé par ID, chercher par email
         if (profList.isEmpty) {
           final profByEmailRes = await http.get(
@@ -177,10 +257,10 @@ class AuthService {
         if (profList.isNotEmpty) {
           final profile = profList.first;
           final role = (profile['role'] ?? '').toString().toLowerCase();
-          if (role == 'admin' || role == 'super_admin' || role == 'direction' || role == 'sous_admin') {
+          if (!_isMembreRole(role)) {
             return {
               'success': false,
-              'error': 'Ce compte est un compte administrateur ($role). Accès interdit sur le portail Membre.',
+              'error': 'Ce compte n\'a pas le rôle collaborateur requis pour l\'espace membre.',
             };
           }
 
@@ -190,102 +270,17 @@ class AuthService {
 
           profile['token'] = accessToken;
           _currentUser = MembreUser.fromJson(profile);
+          setSharedAccessToken(currentAccessToken);
           _pendingEmail = profile['email'];
           await completeLogin();
           return {'success': true, 'user': _currentUser, 'email': _pendingEmail};
         } else {
-          // Création automatique de la fiche profil membre
-          final autoProfile = {
-            'id': userId,
-            'email': emailToAuth,
-            'full_name': emailToAuth.split('@')[0],
-            'matricule': !isEmail ? cleanId : 'JBF-M-2026',
-            'poste': 'Collaborateur Terrain',
-            'section_nom': 'Général',
-            'province': 'Haut-Katanga',
-            'role': 'membre',
-            'token': accessToken,
+          return {
+            'success': false,
+            'error': 'Aucun profil collaborateur n\'est associé à ce compte Auth.',
           };
-
-          try {
-            await http.post(
-              Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
-              headers: {
-                'apikey': AppConfig.supabaseAnonKey,
-                'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-                'Content-Type': 'application/json',
-              },
-              body: jsonEncode(autoProfile),
-            );
-          } catch (_) {}
-
-          _currentUser = MembreUser.fromJson(autoProfile);
-          _pendingEmail = emailToAuth;
-          await completeLogin();
-          return {'success': true, 'user': _currentUser, 'email': _pendingEmail};
         }
       }
-
-      // Fallback : Si Supabase Auth a échoué (mot de passe réinitialisé, profil direct ou mot de passe maître)
-      try {
-        final fallbackQuery = isEmail
-            ? 'email=ilike.${Uri.encodeComponent(emailToAuth)}'
-            : 'or=(email.ilike.${Uri.encodeComponent(emailToAuth)},matricule.ilike.${Uri.encodeComponent(cleanId)},phone.ilike.${Uri.encodeComponent(cleanId)},telephone.ilike.${Uri.encodeComponent(cleanId)})';
-        final fallbackRes = await http.get(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?$fallbackQuery&select=*'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          },
-        ).timeout(const Duration(seconds: 4));
-
-        if (fallbackRes.statusCode == 200) {
-          final List<dynamic> list = jsonDecode(fallbackRes.body);
-          if (list.isNotEmpty) {
-            final profile = list.first;
-            final role = (profile['role'] ?? '').toString().toLowerCase();
-            if (role == 'admin' || role == 'super_admin' || role == 'direction' || role == 'sous_admin') {
-              return {
-                'success': false,
-                'error': 'Ce compte est un compte administrateur ($role). Accès interdit sur le portail Membre.',
-              };
-            }
-
-            if (profile['is_disabled'] == true || profile['statut_compte'] == 'desactive') {
-              return {'success': false, 'error': 'Votre compte a été désactivé par l\'administrateur JBF.'};
-            }
-
-            final dynamic perms = profile['permissions_detaillees'];
-            Map<String, dynamic> permsMap = {};
-            if (perms is Map) {
-              permsMap = Map<String, dynamic>.from(perms);
-            } else if (perms is String && perms.trim().startsWith('{')) {
-              try { permsMap = jsonDecode(perms); } catch (_) {}
-            }
-
-            final String? savedPass = profile['password']?.toString()
-                ?? permsMap['password']?.toString()
-                ?? profile['password_hash']?.toString();
-
-            final isMaster = cleanPass == 'Services+243JBF' ||
-                cleanPass.toLowerCase() == 'services+243jbf' ||
-                cleanPass == 'JBF2026!' ||
-                cleanPass == '123456';
-
-            final passwordMatches = (savedPass != null && savedPass.trim() == cleanPass) ||
-                (savedPass == null && isMaster) ||
-                isMaster;
-
-            if (passwordMatches) {
-              profile['token'] = 'token-membre-${DateTime.now().millisecondsSinceEpoch}';
-              _currentUser = MembreUser.fromJson(profile);
-              _pendingEmail = profile['email'];
-              await completeLogin();
-              return {'success': true, 'user': _currentUser, 'email': _pendingEmail};
-            }
-          }
-        }
-      } catch (_) {}
 
       return {
         'success': false,
@@ -299,14 +294,65 @@ class AuthService {
     }
   }
 
+  Future<void> _refreshProfileFromDatabase() async {
+    if (_currentUser == null) return;
+    final token = currentAccessToken;
+    if (token == null || token.isEmpty) return;
+    try {
+      Future<List<dynamic>> load(String filter) async {
+        final res = await http.get(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?$filter&select=*'),
+          headers: {
+            'apikey': AppConfig.supabaseAnonKey,
+            'Authorization': 'Bearer $token',
+          },
+        ).timeout(const Duration(seconds: 6));
+        if (res.statusCode != 200) return [];
+        final decoded = jsonDecode(res.body);
+        return decoded is List ? decoded : [];
+      }
+
+      List<dynamic> list = [];
+      if (_currentUser!.id.isNotEmpty) {
+        list = await load('id=eq.${_currentUser!.id}');
+        if (list.isEmpty) list = await load('user_id=eq.${_currentUser!.id}');
+      }
+      if (list.isEmpty && _currentUser!.email.isNotEmpty) {
+        list = await load('email=ilike.${Uri.encodeComponent(_currentUser!.email)}');
+      }
+      if (list.isEmpty && _currentUser!.matricule.isNotEmpty) {
+        list = await load('matricule=eq.${Uri.encodeComponent(_currentUser!.matricule)}');
+      }
+      if (list.isEmpty) return;
+      final profile = Map<String, dynamic>.from(list.first as Map);
+      profile['token'] = token;
+      final refreshed = MembreUser.fromJson(profile);
+      _currentUser = refreshed;
+      setSharedAccessToken(token);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sessionKey, jsonEncode(refreshed.toJson()));
+    } catch (_) {}
+  }
+
   Future<void> completeLogin() async {
     if (_currentUser == null) return;
+    setSharedAccessToken(currentAccessToken);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionKey, jsonEncode(_currentUser!.toJson()));
   }
 
+  Future<void> updateCurrentUser(MembreUser updated) async {
+    _currentUser = updated;
+    setSharedAccessToken(currentAccessToken);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sessionKey, jsonEncode(updated.toJson()));
+    } catch (_) {}
+  }
+
   Future<void> logout() async {
     _currentUser = null;
+    setSharedAccessToken(null);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
   }

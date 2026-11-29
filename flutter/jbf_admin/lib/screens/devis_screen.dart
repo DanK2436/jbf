@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
 import '../models/admin_models.dart';
 import '../services/supabase_service.dart';
 import '../widgets/stat_badge.dart';
 import 'client_chat_admin_screen.dart';
+import '../services/auth_service.dart';
 
 class DevisScreen extends StatefulWidget {
   final Function(String id, String name, String email, String company)? onNavigateToChat;
@@ -49,7 +51,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/devis_membres?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -117,7 +119,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
             ],
           ),
           content: SizedBox(
-            width: 520,
+            width: AppLayout.dialogWidth(context, 520),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -180,7 +182,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
                     Uri.parse('${AppConfig.supabaseUrl}/rest/v1/devis_membres?id=eq.$devisId'),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                       'Content-Type': 'application/json',
                     },
                     body: jsonEncode({
@@ -268,6 +270,128 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
     );
   }
 
+  Future<Map<String, String>?> _resolveDevisClient(DevisItem d) async {
+    var id = d.clientId.trim();
+    var email = d.email.trim().toLowerCase();
+    var name = d.nom.trim();
+    var company = d.societe.trim();
+
+    Future<Map<String, String>?> fetchProfile({String? byId, String? byEmail}) async {
+      final params = <String>[];
+      if (byId != null && byId.isNotEmpty) {
+        params.add('id=eq.${Uri.encodeComponent(byId)}');
+      } else if (byEmail != null && byEmail.isNotEmpty) {
+        params.add('email=eq.${Uri.encodeComponent(byEmail)}');
+      } else {
+        return null;
+      }
+      try {
+        final res = await http.get(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?${params.join('&')}&select=id,email,full_name,nom_complet,nom,company,entreprise,role&limit=1'),
+          headers: AuthService.restHeaders(),
+        ).timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) return null;
+        final list = jsonDecode(res.body);
+        if (list is! List || list.isEmpty) return null;
+        final row = Map<String, dynamic>.from(list.first);
+        return {
+          'id': (row['id'] ?? '').toString(),
+          'email': (row['email'] ?? byEmail ?? email).toString().trim().toLowerCase(),
+          'name': (row['full_name'] ?? row['nom_complet'] ?? row['nom'] ?? name).toString(),
+          'company': (row['company'] ?? row['entreprise'] ?? company).toString(),
+        };
+      } catch (_) {
+        return null;
+      }
+    }
+
+    if (id.isNotEmpty) {
+      final fromId = await fetchProfile(byId: id);
+      if (fromId != null && (fromId['id'] ?? '').isNotEmpty) return fromId;
+      // Identifiant présent sur le devis mais profil illisible : on l'utilise quand même.
+      return {
+        'id': id,
+        'email': email,
+        'name': name.isNotEmpty ? name : 'Client Partenaire',
+        'company': company.isNotEmpty ? company : 'Société Partenaire',
+      };
+    }
+
+    if (email.isNotEmpty) {
+      final fromEmail = await fetchProfile(byEmail: email);
+      if (fromEmail != null && (fromEmail['id'] ?? '').isNotEmpty) return fromEmail;
+    }
+    return null;
+  }
+
+  Future<bool> _envoyerAccuseAcceptation({
+    required Map<String, String> client,
+    required DevisItem d,
+  }) async {
+    final clientId = client['id'] ?? '';
+    if (clientId.isEmpty) return false;
+    final serviceName = d.services.isNotEmpty ? d.services.join(', ') : 'Prestation JBF';
+    final nom = (client['name'] ?? d.nom).trim();
+    final adminId = AuthService.instance?.currentUser?.id ?? 'admin';
+    final res = await http.post(
+      Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
+      headers: {
+        ...AuthService.restHeaders(),
+        'Prefer': 'return=minimal',
+      },
+      body: jsonEncode({
+        'canal_type': 'client_$clientId',
+        'expediteur_id': adminId,
+        'expediteur_nom': 'Direction Générale JBF',
+        'expediteur_avatar': 'DG',
+        'section_nom': d.services.isNotEmpty ? d.services.first : 'Devis validé',
+        'message':
+            'Bonjour $nom, votre demande de devis pour « $serviceName » a été acceptée par la Direction Générale JBF Services SARL. Vous pouvez poursuivre les échanges et consulter les éléments de cotation dans cette conversation.',
+      }),
+    ).timeout(const Duration(seconds: 10));
+    return res.statusCode >= 200 && res.statusCode < 300;
+  }
+
+  void _ouvrirConversationClientResolu(Map<String, String> client) {
+    final id = client['id'] ?? '';
+    final name = client['name'] ?? 'Client Partenaire';
+    final email = client['email'] ?? '';
+    final company = client['company'] ?? '';
+    if (id.isEmpty) return;
+    if (widget.onNavigateToChat != null) {
+      widget.onNavigateToChat!(id, name, email, company);
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: Text('Chat avec ${company.isNotEmpty ? company : name}')),
+            body: ClientChatAdminScreen(
+              preselectedClientId: id,
+              preselectedClientName: name,
+              preselectedClientEmail: email,
+              preselectedCompany: company,
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _ouvrirConversationDevis(DevisItem d) async {
+    final client = await _resolveDevisClient(d);
+    if (!mounted) return;
+    if (client == null || (client['id'] ?? '').isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Impossible d'ouvrir le chat : ce devis n'est rattaché à aucun compte client identifiable."),
+          backgroundColor: AppConfig.dangerRed,
+        ),
+      );
+      return;
+    }
+    _ouvrirConversationClientResolu(client);
+  }
+
   Future<void> _accepterDevisClient(DevisItem d) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -280,14 +404,14 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
           ],
         ),
         content: Text(
-          'Accepter la demande de ${d.nom} (${d.societe}) ?\n\nCela va passer le statut à "Accepté" et ouvrir automatiquement une conversation avec le client pour lui transmettre les devis et partager les fichiers.',
+          'Accepter la demande de ${d.nom} (${d.societe}) ?\n\nLe statut passera à « Accepté », un accusé de réception sera envoyé au client dans sa messagerie, puis la conversation correspondante s\'ouvrira.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Annuler')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppConfig.successGreen),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Accepter & Ouvrir la Conversation'),
+            child: const Text('Accepter et prévenir le client'),
           ),
         ],
       ),
@@ -295,93 +419,96 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
 
     if (confirm != true) return;
 
-    // 1. Mettre à jour le statut dans demandes_devis
-    try {
-      await http.patch(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?id=eq.${d.id}'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({'statut': 'valide'}),
+    final client = await _resolveDevisClient(d);
+    if (!mounted) return;
+    if (client == null || (client['id'] ?? '').isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Ce devis n'est rattaché à aucun compte client identifiable (identifiant ou e-mail). L'acceptation n'a pas été enregistrée et aucun chat n'a été ouvert."),
+          backgroundColor: AppConfig.dangerRed,
+        ),
       );
-    } catch (_) {}
+      return;
+    }
 
-    // 2. Créer le message automatique d'ouverture de conversation pour feedback client
     try {
-      final emailCanal = d.email.trim().isNotEmpty ? 'client_${d.email.trim().toLowerCase()}' : 'client_${d.id}';
-      final serviceName = d.services.isNotEmpty ? d.services.join(", ") : 'Prestation JBF';
-
-      // Envoi sur le canal email du client
-      await http.post(
-        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
+      final patch = await http.patch(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?id=eq.${Uri.encodeComponent(d.id)}'),
         headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          'Content-Type': 'application/json',
+          ...AuthService.restHeaders(),
+          'Prefer': 'return=representation',
         },
         body: jsonEncode({
-          'canal_type': emailCanal,
-          'expediteur_id': 'admin',
-          'expediteur_nom': 'Direction Générale JBF',
-          'expediteur_avatar': 'DG',
-          'section_nom': d.services.isNotEmpty ? d.services.first : 'Devis Validé',
-          'message': '🎉 Bonjour ${d.nom}, votre demande de devis pour "$serviceName" a été validée avec succès par la Direction Générale JBF Services SARL. Vous pouvez consulter les détails de votre cotation et poursuivre les échanges directement ici.',
-          'created_at': DateTime.now().toIso8601String(),
+          'statut': 'valide',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }),
-      );
+      ).timeout(const Duration(seconds: 10));
 
-      // Envoi miroir sur le canal ID devis
-      if (emailCanal != 'client_${d.id}') {
-        await http.post(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'canal_type': 'client_${d.id}',
-            'expediteur_id': 'admin',
-            'expediteur_nom': 'Direction Générale JBF',
-            'expediteur_avatar': 'DG',
-            'section_nom': d.services.isNotEmpty ? d.services.first : 'Devis Validé',
-            'message': '🎉 Votre demande de devis pour "$serviceName" a été validée par la Direction JBF.',
-            'created_at': DateTime.now().toIso8601String(),
-          }),
+      if (patch.statusCode < 200 || patch.statusCode >= 300) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("L'acceptation n'a pas pu être enregistrée (erreur ${patch.statusCode})."),
+            backgroundColor: AppConfig.dangerRed,
+          ),
         );
+        return;
       }
-    } catch (_) {}
+
+      final body = patch.body.trim();
+      if (body.isNotEmpty && body != '[]') {
+        try {
+          final decoded = jsonDecode(body);
+          if (decoded is List && decoded.isEmpty) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text("L'acceptation n'a pas été enregistrée : aucune ligne mise à jour."),
+                backgroundColor: AppConfig.dangerRed,
+              ),
+            );
+            return;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("L'acceptation n'a pas pu être enregistrée. Vérifiez la connexion et réessayez."),
+          backgroundColor: AppConfig.dangerRed,
+        ),
+      );
+      return;
+    }
+
+    bool ackOk = false;
+    try {
+      ackOk = await _envoyerAccuseAcceptation(client: client, d: d);
+    } catch (_) {
+      ackOk = false;
+    }
 
     _loadAllDevis();
-
     if (!mounted) return;
+
+    if (!ackOk) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Le devis a été accepté, mais l'accusé de réception n'a pas pu être envoyé au client. Le chat n'a pas été ouvert automatiquement."),
+          backgroundColor: AppConfig.dangerRed,
+        ),
+      );
+      return;
+    }
+
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Devis accepté ! Ouverture de la conversation client...'),
+      SnackBar(
+        content: Text("Devis accepté. Un accusé de réception a été envoyé à ${client['name'] ?? 'ce client'}."),
         backgroundColor: AppConfig.successGreen,
       ),
     );
-
-    // 3. Ouvrir directement la conversation dans ClientChatAdminScreen
-    if (widget.onNavigateToChat != null) {
-      widget.onNavigateToChat!(d.id, d.nom, d.email, d.societe);
-    } else {
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: Text('Chat avec ${d.societe.isNotEmpty ? d.societe : d.nom}')),
-            body: ClientChatAdminScreen(
-              preselectedClientId: d.id,
-              preselectedClientName: d.nom,
-              preselectedClientEmail: d.email,
-              preselectedCompany: d.societe,
-            ),
-          ),
-        ),
-      );
-    }
+    _ouvrirConversationClientResolu(client);
   }
 
   Future<void> _supprimerDevisClient(DevisItem d) async {
@@ -409,7 +536,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?id=eq.${d.id}'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       );
     } catch (_) {}
@@ -454,7 +581,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?id=eq.${d.id}'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
         },
         body: jsonEncode({'statut': 'refuse'}),
@@ -551,7 +678,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
                             style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
                             icon: const Icon(Icons.chat, size: 14),
                             label: const Text('Ouvrir Chat & Partager Devis'),
-                            onPressed: () => _accepterDevisClient(d),
+                            onPressed: () => _ouvrirConversationDevis(d),
                           ),
                         ],
                       ],
@@ -658,7 +785,7 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
                                 Uri.parse('${AppConfig.supabaseUrl}/rest/v1/devis_membres?id=eq.$id'),
                                 headers: {
                                   'apikey': AppConfig.supabaseAnonKey,
-                                  'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                                  'Authorization': AuthService.restHeaders()['Authorization']!,
                                 },
                               );
                             } catch (_) {}

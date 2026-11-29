@@ -17,6 +17,10 @@ import 'cms_content_manager_screen.dart';
 import 'evaluations_screen.dart';
 import 'audit_screen.dart';
 import 'otp_settings_screen.dart';
+import 'pointages_screen.dart';
+import 'conges_screen.dart';
+import 'fiches_paie_screen.dart';
+import 'tickets_support_admin_screen.dart';
 import 'login_screen.dart';
 
 class AdminMainScreen extends StatefulWidget {
@@ -52,6 +56,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     'Modération & Vérification des Évaluations Clients',
     'Audit Système & Journal des Opérations Traçables',
     'Sécurité OTP Admin Principal',
+    'Tickets Support Web (tickets_support)',
+    'Pointages Collaborateurs',
+    'Congés & Absences RH',
+    'Fiches de paie mensuelles',
   ];
 
   bool _canAccess(int index) {
@@ -79,6 +87,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
       12: ['cms_dynamic', 'communication'],
       13: ['evaluations', 'avis'],
       14: ['audit'],
+      16: ['chat_clients', 'communication', 'tickets', 'support'],
+      17: ['pointages', 'rh', 'missions'],
+      18: ['conges', 'rh', 'missions'],
+      19: ['rh', 'finances'],
     };
 
     final required = permMap[index] ?? [];
@@ -153,6 +165,14 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         return const AuditScreen();
       case 15:
         return const OtpSettingsScreen();
+      case 16:
+        return const TicketsSupportAdminScreen();
+      case 17:
+        return const PointagesScreen();
+      case 18:
+        return const CongesScreen();
+      case 19:
+        return const FichesPaieScreen();
       default:
         return const DashboardScreen(onNavigate: _noOpNavigate);
     }
@@ -216,11 +236,13 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                     _titles[_selectedIndex],
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
                   const Text(
                     'JBF Service SARL — Espace Administration Native RDC',
@@ -312,6 +334,11 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   _buildNavItem(14, Icons.policy_outlined, Icons.policy, 'Audit & Sécurité Système'),
                   const Divider(indent: 16, endIndent: 16),
                   _buildNavItem(15, Icons.shield_outlined, Icons.shield, 'Sécurité OTP Direction'),
+                  const Divider(indent: 16, endIndent: 16),
+                  _buildNavItem(16, Icons.confirmation_number_outlined, Icons.confirmation_number, 'Tickets Support Web'),
+                  _buildNavItem(17, Icons.fingerprint_outlined, Icons.fingerprint, 'Pointages'),
+                  _buildNavItem(18, Icons.beach_access_outlined, Icons.beach_access, 'Congés'),
+                  _buildNavItem(19, Icons.payments_outlined, Icons.payments, 'Fiches de paie'),
                 ],
               ),
             ),
@@ -324,13 +351,15 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
       drawer: isDesktop
           ? null
           : Drawer(
-              child: ListView(
+              child: SafeArea(
+                top: false,
+                child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
                   UserAccountsDrawerHeader(
                     decoration: const BoxDecoration(color: AppConfig.brandPink),
-                    accountName: Text(user?.fullName ?? 'Direction Générale'),
-                    accountEmail: Text(user?.email ?? 'services@admin.jbf'),
+                    accountName: Text(user?.fullName ?? 'Direction Générale', overflow: TextOverflow.ellipsis),
+                    accountEmail: Text(user?.email ?? 'services@admin.jbf', overflow: TextOverflow.ellipsis),
                     currentAccountPicture: CircleAvatar(
                       backgroundColor: Colors.white,
                       child: Text(
@@ -356,7 +385,13 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   _buildDrawerItem(13, Icons.rate_review, 'Évaluations & Avis'),
                   _buildDrawerItem(14, Icons.policy, 'Audit & Sécurité'),
                   _buildDrawerItem(15, Icons.shield, 'Sécurité OTP Direction'),
+                  const Divider(),
+                  _buildDrawerItem(16, Icons.confirmation_number, 'Tickets Support Web'),
+                  _buildDrawerItem(17, Icons.fingerprint, 'Pointages'),
+                  _buildDrawerItem(18, Icons.beach_access, 'Congés'),
+                  _buildDrawerItem(19, Icons.payments, 'Fiches de paie'),
                 ],
+              ),
               ),
             ),
     );

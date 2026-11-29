@@ -1866,6 +1866,13 @@ select.fc-input option:checked,
   to { visibility: hidden; pointer-events: none; }
 }
 @media (prefers-reduced-motion: reduce) {
+html.jbf-3d-disabled #hero3DCanvas,
+html.jbf-3d-disabled .hero-3d-canvas,
+html.jbf-3d-disabled #auth3DCanvas,
+html.jbf-3d-disabled #clientBanner3DCanvas {
+  display: none !important;
+}
+
   .boot-overlay { animation: bootDismiss 0s linear 0.4s forwards; }
   .boot-logo { animation: none; clip-path: none; }
 }
@@ -2009,4 +2016,36 @@ img, svg, video, canvas, table { max-width: 100%; }
   }
 }
 
-
+/* Identité officielle injectée depuis le CMS (pages légales) */
+.jbf-identite-legale {
+  background: #F4F4F5;
+  border: 1px solid #E5E7EB;
+  border-left: 4px solid #E6007E;
+  padding: 20px 24px;
+  margin: 0 0 28px;
+  color: #0C0C0E;
+}
+.jbf-identite-legale h2 {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+  color: #0C0C0E;
+}
+.jbf-identite-legale .jbf-identite-intro {
+  margin: 0 0 14px;
+  font-size: 0.88rem;
+  color: #52525B;
+}
+.jbf-identite-legale .jbf-identite-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+}
+.jbf-identite-legale .jbf-identite-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid #E5E7EB;
+  font-size: 0.95rem;
+}
+.jbf-identite-legale .jbf-identite-list li:last-child { border-bottom: none; }
+.jbf-identite-legale a { color: #E6007E; }
+.jbf-identite-docs ul { margin: 8px 0 0; padding-left: 18px; }
+.jbf-identite-docs li { margin: 4px 0; }

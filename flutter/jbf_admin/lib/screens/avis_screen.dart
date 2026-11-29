@@ -1,3 +1,5 @@
+// Écran non branché dans la navigation : les avis clients passent par EvaluationsScreen (table avis_clients).
+// Conservé pour éviter une suppression large ; ne pas l'ajouter au menu (doublon).
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../models/admin_models.dart';

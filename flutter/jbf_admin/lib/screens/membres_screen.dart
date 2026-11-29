@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
 import '../models/admin_models.dart';
 import '../services/supabase_service.dart';
 
@@ -78,7 +79,7 @@ class _MembresScreenState extends State<MembresScreen> {
           ),
           content: SingleChildScrollView(
             child: SizedBox(
-              width: 500,
+              width: AppLayout.dialogWidth(context, 500),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -270,7 +271,7 @@ class _MembresScreenState extends State<MembresScreen> {
             ],
           ),
           content: SizedBox(
-            width: 480,
+            width: AppLayout.dialogWidth(context, 480),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -475,7 +476,7 @@ class _MembresScreenState extends State<MembresScreen> {
           title: Text('Éditer Collaborateur — ${item.nom}'),
           content: SingleChildScrollView(
             child: SizedBox(
-              width: 500,
+              width: AppLayout.dialogWidth(ctx, 500),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,

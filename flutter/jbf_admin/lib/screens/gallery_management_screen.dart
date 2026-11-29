@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../utils/file_picker_helper.dart';
+import '../services/auth_service.dart';
 
 class GalleryItemModel {
   final String id;
@@ -92,7 +93,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/galerie_items?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -109,7 +110,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/gallery_images?select=*&order=created_at.desc'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         ).timeout(const Duration(seconds: 4));
 
@@ -143,7 +144,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
           Uri.parse(uploadUrl),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
             'Content-Type': 'image/jpeg',
           },
           body: bytes,
@@ -415,7 +416,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/galerie_items?id=eq.${item.id}'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode(galerieItemsPayload),
@@ -425,7 +426,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
                         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/gallery_images?id=eq.${item.id}'),
                         headers: {
                           'apikey': AppConfig.supabaseAnonKey,
-                          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                          'Authorization': AuthService.restHeaders()['Authorization']!,
                           'Content-Type': 'application/json',
                         },
                         body: jsonEncode(galleryImagesPayload),
@@ -440,7 +441,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/galerie_items'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
-                        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                        'Authorization': AuthService.restHeaders()['Authorization']!,
                         'Content-Type': 'application/json',
                       },
                       body: jsonEncode(galerieItemsPayload),
@@ -450,7 +451,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
                         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/gallery_images'),
                         headers: {
                           'apikey': AppConfig.supabaseAnonKey,
-                          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                          'Authorization': AuthService.restHeaders()['Authorization']!,
                           'Content-Type': 'application/json',
                         },
                         body: jsonEncode(galleryImagesPayload),
@@ -500,7 +501,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/galerie_items?id=eq.${item.id}'),
           headers: {
             'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Authorization': AuthService.restHeaders()['Authorization']!,
           },
         );
         try {
@@ -508,7 +509,7 @@ class _GalleryManagementScreenState extends State<GalleryManagementScreen> {
             Uri.parse('${AppConfig.supabaseUrl}/rest/v1/gallery_images?id=eq.${item.id}'),
             headers: {
               'apikey': AppConfig.supabaseAnonKey,
-              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+              'Authorization': AuthService.restHeaders()['Authorization']!,
             },
           );
         } catch (_) {}

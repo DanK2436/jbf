@@ -175,7 +175,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 );
                 final kpi3 = _buildKpiCard(
                   title: 'Solde Congés Payés',
-                  value: '${widget.user.soldeConges} j',
+                  value: widget.user.soldeConges != null ? '${widget.user.soldeConges} j' : '—',
                   sub: 'Jours RH disponibles',
                   icon: Icons.beach_access_outlined,
                   color: Colors.blue.shade700,
@@ -253,29 +253,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ],
                       ),
                       const SizedBox(height: 18),
-                      CircularPieChart(
-                        items: [
-                          PieChartItem(
-                            label: 'Missions en Cours',
-                            value: missionsEnCours > 0 ? missionsEnCours.toDouble() : 3.0,
-                            color: AppConfig.brandPink,
+                      if (totalMissions <= 0)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            'Aucune mission à afficher pour le moment.',
+                            style: TextStyle(color: Colors.grey),
                           ),
-                          PieChartItem(
-                            label: 'Missions Réalisées',
-                            value: missionsTerminees > 0 ? missionsTerminees.toDouble() : 5.0,
-                            color: AppConfig.successGreen,
-                          ),
-                          PieChartItem(
-                            label: 'Planifiées / À venir',
-                            value: missionsPlanifiees > 0 ? missionsPlanifiees.toDouble() : 2.0,
-                            color: Colors.amber.shade700,
-                          ),
-                        ],
-                        centerTitle: totalMissions > 0 ? '$totalMissions' : '10',
-                        centerSubtitle: 'MISSIONS',
-                        chartRadius: 60,
-                        strokeWidth: 18,
-                      ),
+                        )
+                      else
+                        CircularPieChart(
+                          items: [
+                            if (missionsEnCours > 0)
+                              PieChartItem(
+                                label: 'Missions en Cours',
+                                value: missionsEnCours.toDouble(),
+                                color: AppConfig.brandPink,
+                              ),
+                            if (missionsTerminees > 0)
+                              PieChartItem(
+                                label: 'Missions Réalisées',
+                                value: missionsTerminees.toDouble(),
+                                color: AppConfig.successGreen,
+                              ),
+                            if (missionsPlanifiees > 0)
+                              PieChartItem(
+                                label: 'Planifiées / À venir',
+                                value: missionsPlanifiees.toDouble(),
+                                color: Colors.amber.shade700,
+                              ),
+                          ],
+                          centerTitle: '$totalMissions',
+                          centerSubtitle: 'MISSIONS',
+                          chartRadius: 60,
+                          strokeWidth: 18,
+                        ),
                     ],
                   ),
                 );

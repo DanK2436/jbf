@@ -10,7 +10,6 @@
     let SUPABASE_URL = window.ENV_SUPABASE_URL || 'https://dvzwqxcaiagczyonrhsg.supabase.co';
     let SUPABASE_ANON_KEY = window.ENV_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o';
     const ADMIN_STRICT_EMAIL = 'services@admin.jbf';
-    const API_BASE_URL = 'http://localhost:3001/api';
 
     let _supabase = null;
 
@@ -18,7 +17,8 @@
         if (_supabase) return _supabase;
         if (!SUPABASE_ANON_KEY) {
             try {
-                const endpoints = ['/api/config', 'http://localhost:3001/api/config', 'http://127.0.0.1:8080/api/config'];
+                const endpoints = [];
+                if (window.ENV_API_BASE_URL) endpoints.push(String(window.ENV_API_BASE_URL).replace(/\/+$/, '') + '/config');
                 for (const ep of endpoints) {
                     try {
                         const res = await fetch(ep);
@@ -66,61 +66,46 @@
             return getSupabase();
         },
 
-        // Envoi OTP via API Brevo / Resend (et non via Supabase)
+        // OTP e-mail Auth Supabase uniquement (pas de code généré dans le navigateur).
         async sendOtp(email) {
+            await initAuthSupabase();
+            const client = getSupabase();
+            if (!client) throw new Error('Supabase Auth est indisponible.');
             const cleanEmail = email.trim().toLowerCase();
-            const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-
-            sessionStorage.setItem('JBF_AUTH_OTP_' + cleanEmail, JSON.stringify({
-                code: otpCode,
-                expiresAt: Date.now() + 10 * 60 * 1000
-            }));
-
-            // Envoi exclusif via Brevo et Resend (JBFMailService)
-            if (window.JBFMailService) {
-                const res = await window.JBFMailService.sendClientLoginOtp(cleanEmail, otpCode);
-                console.log(`[JBFAuth] OTP (${otpCode}) transmis via Brevo / Resend :`, res);
-                return res;
+            const { error } = await client.auth.signInWithOtp({
+                email: cleanEmail,
+                options: { shouldCreateUser: false }
+            });
+            if (error) {
+                const raw = (error.message || '').toLowerCase();
+                if (raw.includes('disabled') || raw.includes('not enabled') || raw.includes('otp is not')) {
+                    throw new Error("L'OTP e-mail n'est pas activé dans l'authentification Supabase. Activez Email OTP dans le projet pour continuer.");
+                }
+                throw new Error(error.message || "Impossible d'envoyer le code OTP Auth.");
             }
-
-            return { success: true, simulated: true, provider: 'local' };
+            return { success: true, provider: 'supabase-auth' };
         },
 
-        // Vérification OTP locale sécurisée (sans dépendre de Supabase Auth)
         async verifyOtp(email, token, targetSpace) {
+            await initAuthSupabase();
+            const client = getSupabase();
+            if (!client) throw new Error('Supabase Auth est indisponible.');
             const cleanEmail = email.trim().toLowerCase();
             const inputToken = token.trim();
-
-            const stored = sessionStorage.getItem('JBF_AUTH_OTP_' + cleanEmail) ||
-                           sessionStorage.getItem('JBF_EMAIL_OTP_' + cleanEmail) ||
-                           sessionStorage.getItem('JBF_REG_OTP_' + cleanEmail);
-
-            let isValid = false;
-            if (stored) {
-                try {
-                    const parsed = JSON.parse(stored);
-                    if (parsed.code === inputToken && Date.now() <= parsed.expiresAt) {
-                        isValid = true;
-                    }
-                } catch(e) {}
+            let data = null;
+            let lastError = null;
+            for (const typ of ['email', 'magiclink', 'recovery']) {
+                const res = await client.auth.verifyOtp({ email: cleanEmail, token: inputToken, type: typ });
+                if (!res.error && res.data && res.data.session && res.data.session.access_token) {
+                    data = res.data;
+                    break;
+                }
+                lastError = res.error;
             }
-
-            if (!isValid) {
-                throw new Error('Code OTP incorrect ou expiré. Veuillez vérifier votre boîte mail.');
+            if (!data || !data.session || !data.session.access_token || !data.user) {
+                throw new Error((lastError && lastError.message) || 'Code OTP incorrect, expiré, ou OTP e-mail non activé dans Supabase Auth.');
             }
-
-            // Génération de la session pour l'espace ciblé
-            const user = {
-                id: 'usr_' + Date.now().toString().slice(-6),
-                email: cleanEmail,
-                role: targetSpace || 'client'
-            };
-            const session = {
-                access_token: 'jbf_session_' + Date.now(),
-                user: user
-            };
-
-            return await this.handlePostLogin(user, session, targetSpace);
+            return await this.handlePostLogin(data.user, data.session, targetSpace);
         },
 
         async loginWithPassword(email, password, targetSpace) {
@@ -169,10 +154,6 @@
                 console.warn('[JBF Auth] Impossible de charger le profil Supabase:', err);
             }
 
-            if (user.email === ADMIN_STRICT_EMAIL) {
-                role = 'admin';
-            }
-
             if (targetSpace === 'admin') {
                 const emailLower = (user.email || '').toLowerCase();
                 let adminAccount = null;
@@ -187,7 +168,7 @@
 
                 const roleNorm = String(role || '').toLowerCase();
                 const metaRole = String(user.user_metadata?.role || '').toLowerCase();
-                const isSuper = emailLower === ADMIN_STRICT_EMAIL;
+                const isSuper = roleNorm.includes('super') || roleNorm.includes('direction') || roleNorm === 'admin' || roleNorm.includes('général') || roleNorm.includes('general') || roleNorm.includes('administrateur');
                 const isSubAdmin = adminAccount?.is_active !== false && (
                     roleNorm === 'admin' || roleNorm === 'sous_admin' || roleNorm === 'super_admin' ||
                     metaRole === 'sous_admin' || metaRole === 'super_admin' || adminAccount

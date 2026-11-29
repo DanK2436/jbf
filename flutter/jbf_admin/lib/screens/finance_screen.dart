@@ -2,6 +2,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../theme/app_layout.dart';
+import '../services/auth_service.dart';
+import '../utils/company_identity.dart';
+import '../utils/document_pdf.dart';
+import '../utils/lubumbashi_time.dart';
 
 class FinanceScreen extends StatefulWidget {
   const FinanceScreen({super.key});
@@ -14,6 +19,8 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
   late TabController _tabController;
   bool _isLoading = true;
   List<Map<String, dynamic>> _ecritures = [];
+  List<Map<String, dynamic>> _factures = [];
+  String? _facturesError;
   double _totalRecettes = 0.0;
   double _totalDepenses = 0.0;
 
@@ -42,7 +49,7 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/comptabilite_ecritures?select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -68,7 +75,7 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures?statut=eq.payee&select=*&order=created_at.desc'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
 
@@ -99,27 +106,76 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
       }
     } catch (_) {}
 
-    // 3. Repli API backend si disponible
-    if (items.isEmpty) {
-      try {
-        final url = '${AppConfig.apiBaseUrl}/admin/finance/ecritures';
-        final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 2));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          items = (data['ecritures'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-          rec = (data['total_recettes'] as num?)?.toDouble() ?? rec;
-          dep = (data['total_depenses'] as num?)?.toDouble() ?? dep;
+
+    // 3. Toutes les factures (registre professionnel, pas seulement les payées)
+    String? facErr;
+    final factures = <Map<String, dynamic>>[];
+    try {
+      final allFac = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures?select=*&order=date_emission.desc,created_at.desc'),
+        headers: AuthService.restHeaders(),
+      ).timeout(const Duration(seconds: 8));
+      if (allFac.statusCode == 200) {
+        final list = jsonDecode(allFac.body);
+        if (list is List) {
+          factures.addAll(list.map((e) => Map<String, dynamic>.from(e)));
         }
-      } catch (_) {}
+      } else {
+        facErr = 'Impossible de charger les factures (erreur ${allFac.statusCode}).';
+      }
+    } catch (_) {
+      facErr = 'Impossible de charger les factures. Vérifiez la connexion.';
     }
 
     if (mounted) {
       setState(() {
         _ecritures = items;
+        _factures = factures;
+        _facturesError = facErr;
         _totalRecettes = rec;
         _totalDepenses = dep;
         _isLoading = false;
       });
+    }
+  }
+
+
+  Future<void> _ouvrirFacture(Map<String, dynamic> fac) async {
+    try {
+      final company = await CompanyIdentity.load();
+      final lignes = <InvoiceLine>[];
+      final id = (fac['id'] ?? '').toString();
+      if (id.isNotEmpty) {
+        try {
+          final res = await http.get(
+            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/facture_lignes?facture_id=eq.${Uri.encodeComponent(id)}&select=*&order=ordre.asc'),
+            headers: AuthService.restHeaders(),
+          ).timeout(const Duration(seconds: 6));
+          if (res.statusCode == 200) {
+            final list = jsonDecode(res.body);
+            if (list is List) {
+              for (final e in list) {
+                final m = Map<String, dynamic>.from(e);
+                lignes.add(InvoiceLine(
+                  designation: (m['designation'] ?? 'Non renseigné').toString(),
+                  quantite: num.tryParse('${m['quantite']}') ?? 1,
+                  prixUnitaire: num.tryParse('${m['prix_unitaire']}') ?? 0,
+                  montantHt: num.tryParse('${m['montant_ht']}') ?? 0,
+                ));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      final doc = InvoiceDocument.fromFacture(fac, company, lignes: lignes);
+      final bytes = await DocumentPdf.buildInvoice(doc);
+      final numF = (fac['numero_facture'] ?? fac['id'] ?? 'facture').toString().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      await DocumentPdf.share(bytes, 'facture-$numF.pdf');
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("La facture n'a pas pu être ouverte ou téléchargée.")),
+      );
     }
   }
 
@@ -143,7 +199,7 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
             ],
           ),
           content: SizedBox(
-            width: 480,
+            width: AppLayout.dialogWidth(context, 480),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -221,7 +277,7 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
                     Uri.parse('${AppConfig.supabaseUrl}/rest/v1/comptabilite_ecritures'),
                     headers: {
                       'apikey': AppConfig.supabaseAnonKey,
-                      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+                      'Authorization': AuthService.restHeaders()['Authorization']!,
                       'Content-Type': 'application/json',
                     },
                     body: jsonEncode({
@@ -239,24 +295,6 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
                       'created_at': DateTime.now().toIso8601String(),
                     }),
                   );
-                } catch (_) {}
-
-                // 2. Repli API backend si disponible
-                try {
-                  final url = '${AppConfig.apiBaseUrl}/admin/finance/ecritures';
-                  await http.post(
-                    Uri.parse(url),
-                    headers: {'Content-Type': 'application/json'},
-                    body: jsonEncode({
-                      'type_operation': typeOp,
-                      'categorie': categorie,
-                      'montant': mnt,
-                      'devise': 'USD',
-                      'tiers_nom': tiers,
-                      'mode_paiement': modePaiement,
-                      'reference_piece': motif,
-                    }),
-                  ).timeout(const Duration(seconds: 2));
                 } catch (_) {}
 
                 _loadFinanceData();
@@ -286,7 +324,7 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
           ],
         ),
         content: SizedBox(
-          width: 480,
+          width: AppLayout.dialogWidth(context, 480),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -318,85 +356,68 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppConfig.successGreen),
             onPressed: () async {
-              if (clientEmailCtrl.text.isEmpty || amountCtrl.text.isEmpty) return;
+              if (clientNameCtrl.text.trim().isEmpty || amountCtrl.text.isEmpty) return;
+              final mnt = double.tryParse(amountCtrl.text);
+              if (mnt == null) return;
               Navigator.of(ctx).pop();
 
-              final mnt = double.tryParse(amountCtrl.text) ?? 0.0;
               final clientNom = clientNameCtrl.text.trim();
               final clientEmail = clientEmailCtrl.text.trim();
               final motif = motifCtrl.text.trim();
-              final numFacture = 'REC-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+              final now = DateTime.now().toUtc();
+              final numFacture = 'FAC-${LubumbashiTime.of(now).year}-${now.millisecondsSinceEpoch.toString().substring(7)}';
 
-              // 1. Sauvegarder dans factures (Supabase)
+              bool saved = false;
               try {
-                await http.post(
+                final res = await http.post(
                   Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures'),
                   headers: {
-                    'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-                    'Content-Type': 'application/json',
+                    ...AuthService.restHeaders(),
+                    'Prefer': 'return=representation',
                   },
                   body: jsonEncode({
                     'numero_facture': numFacture,
                     'client_nom': clientNom,
-                    'client_email': clientEmail,
-                    'montant_total': mnt,
-                    'montant_paye': mnt,
+                    if (clientEmail.isNotEmpty) 'client_email': clientEmail,
+                    if (motif.isNotEmpty) 'designation': motif,
+                    'montant_ht': mnt,
+                    'montant_tva': 0,
+                    'montant_ttc': mnt,
                     'statut': 'payee',
                     'devise': 'USD',
-                    'date_emission': DateTime.now().toIso8601String().split('T').first,
-                    'created_at': DateTime.now().toIso8601String(),
+                    'date_emission': LubumbashiTime.of(now).toIso8601String().split('T').first,
                   }),
-                );
+                ).timeout(const Duration(seconds: 10));
+                saved = res.statusCode >= 200 && res.statusCode < 300;
               } catch (_) {}
 
-              // 2. Enregistrer l'écriture d'encaissement dans comptabilite_ecritures
-              try {
-                await http.post(
-                  Uri.parse('${AppConfig.supabaseUrl}/rest/v1/comptabilite_ecritures'),
-                  headers: {
-                    'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-                    'Content-Type': 'application/json',
-                  },
-                  body: jsonEncode({
-                    'numero_piece': numFacture,
-                    'date_operation': DateTime.now().toIso8601String().split('T').first,
-                    'type_operation': 'recette_client',
-                    'categorie': 'Encaissement Prestation B2B',
-                    'libelle': motif.isNotEmpty ? motif : 'Règlement client $clientNom',
-                    'tiers_concerne': clientNom,
-                    'montant': mnt,
-                    'devise': 'USD',
-                    'mode_reglement': 'virement',
-                    'est_valide': true,
-                    'created_at': DateTime.now().toIso8601String(),
-                  }),
-                );
-              } catch (_) {}
-
-              // 3. Repli API backend si disponible
-              try {
-                final url = '${AppConfig.apiBaseUrl}/admin/finance/recus/generer';
-                await http.post(
-                  Uri.parse(url),
-                  headers: {'Content-Type': 'application/json'},
-                  body: jsonEncode({
-                    'client_nom': clientNom,
-                    'client_email': clientEmail,
-                    'montant': mnt,
-                    'devise': 'USD',
-                    'motif': motif,
-                  }),
-                ).timeout(const Duration(seconds: 2));
-              } catch (_) {}
+              if (saved) {
+                try {
+                  await http.post(
+                    Uri.parse('${AppConfig.supabaseUrl}/rest/v1/comptabilite_ecritures'),
+                    headers: AuthService.restHeaders(),
+                    body: jsonEncode({
+                      'numero_piece': numFacture,
+                      'date_operation': LubumbashiTime.of(now).toIso8601String().split('T').first,
+                      'type_operation': 'recette_client',
+                      'categorie': 'Encaissement Prestation B2B',
+                      'libelle': motif.isNotEmpty ? motif : 'Règlement client $clientNom',
+                      'tiers_concerne': clientNom,
+                      'montant': mnt,
+                      'devise': 'USD',
+                    }),
+                  ).timeout(const Duration(seconds: 8));
+                } catch (_) {}
+              }
 
               _loadFinanceData();
               if (!mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Reçu officiel généré et comptabilisé avec succès !'),
-                  backgroundColor: AppConfig.successGreen,
+                SnackBar(
+                  content: Text(saved
+                      ? 'Facture $numFacture enregistrée (TVA non renseignée : 0, aucun taux inventé).'
+                      : "La facture n'a pas pu être enregistrée."),
+                  backgroundColor: saved ? AppConfig.successGreen : AppConfig.dangerRed,
                 ),
               );
             },
@@ -457,82 +478,164 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
             ),
           ),
 
-          // KPI Cards Banner
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(
+          TabBar(
+            controller: _tabController,
+            labelColor: AppConfig.brandPink,
+            unselectedLabelColor: Colors.grey.shade600,
+            indicatorColor: AppConfig.brandPink,
+            tabs: const [
+              Tab(text: 'Écritures'),
+              Tab(text: 'Factures RDC'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
               children: [
-                _buildKpiCard('Total Recettes Clients', '${_totalRecettes.toStringAsFixed(0)} USD', AppConfig.successGreen, Icons.trending_up),
-                const SizedBox(width: 16),
-                _buildKpiCard('Total Dépenses Opérationnelles', '${_totalDepenses.toStringAsFixed(0)} USD', Colors.orange.shade800, Icons.trending_down),
-                const SizedBox(width: 16),
-                _buildKpiCard('Solde Net Trésorerie', '${(_totalRecettes - _totalDepenses).toStringAsFixed(0)} USD', AppConfig.brandPink, Icons.account_balance),
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Row(
+                        children: [
+                          _buildKpiCard('Total Recettes Clients', '${_totalRecettes.toStringAsFixed(0)} USD', AppConfig.successGreen, Icons.trending_up),
+                          const SizedBox(width: 16),
+                          _buildKpiCard('Total Dépenses Opérationnelles', '${_totalDepenses.toStringAsFixed(0)} USD', Colors.orange.shade800, Icons.trending_down),
+                          const SizedBox(width: 16),
+                          _buildKpiCard('Solde Net Trésorerie', '${(_totalRecettes - _totalDepenses).toStringAsFixed(0)} USD', AppConfig.brandPink, Icons.account_balance),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: _isLoading
+                          ? const Center(child: CircularProgressIndicator(color: AppConfig.brandPink))
+                          : _ecritures.isEmpty
+                              ? const Center(child: Text('Aucune écriture enregistrée pour le moment.'))
+                              : ListView.separated(
+                                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                                  itemCount: _ecritures.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (context, i) {
+                                    final e = _ecritures[i];
+                                    final isRecette = e['type_operation'] == 'recette_client';
+                                    final tiers = e['tiers_nom'] ?? e['tiers_concerne'] ?? 'Tiers';
+                                    final montant = e['montant'] ?? 0;
+                                    final date = e['date_ecriture'] ?? e['date_operation'] ?? '';
+                                    final numPiece = e['numero_ecriture'] ?? e['numero_piece'] ?? '';
+                                    return Container(
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: Colors.grey.shade200),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          CircleAvatar(
+                                            radius: 16,
+                                            backgroundColor: isRecette ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2),
+                                            child: Icon(
+                                              isRecette ? Icons.arrow_downward : Icons.arrow_upward,
+                                              size: 16,
+                                              color: isRecette ? AppConfig.successGreen : AppConfig.dangerRed,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text('$tiers', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                                Text('Réf: $numPiece • Date: $date', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                                              ],
+                                            ),
+                                          ),
+                                          Text(
+                                            '${isRecette ? '+' : '-'} $montant USD',
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.bold,
+                                              color: isRecette ? AppConfig.successGreen : AppConfig.dangerRed,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                    ),
+                  ],
+                ),
+                _buildFacturesTab(),
               ],
             ),
           ),
-
-          // Transactions Table
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: AppConfig.brandPink))
-                : _ecritures.isEmpty
-                    ? const Center(child: Text('Aucune écriture enregistrée pour le moment.'))
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        itemCount: _ecritures.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, i) {
-                          final e = _ecritures[i];
-                          final isRecette = e['type_operation'] == 'recette_client';
-                          final tiers = e['tiers_nom'] ?? 'Tiers';
-                          final montant = e['montant'] ?? 0;
-                          final date = e['date_ecriture'] ?? '';
-                          final numPiece = e['numero_ecriture'] ?? '';
-
-                          return Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.grey.shade200),
-                            ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 16,
-                                  backgroundColor: isRecette ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2),
-                                  child: Icon(
-                                    isRecette ? Icons.arrow_downward : Icons.arrow_upward,
-                                    size: 16,
-                                    color: isRecette ? AppConfig.successGreen : AppConfig.dangerRed,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(tiers, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                      Text('Réf: $numPiece • Date: $date', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                                    ],
-                                  ),
-                                ),
-                                Text(
-                                  '${isRecette ? '+' : '-'} $montant USD',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.bold,
-                                    color: isRecette ? AppConfig.successGreen : AppConfig.dangerRed,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-          ),
         ],
       ),
+    );
+  }
+
+
+  Widget _buildFacturesTab() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: AppConfig.brandPink));
+    }
+    if (_facturesError != null) {
+      return Center(child: Text(_facturesError!, textAlign: TextAlign.center));
+    }
+    if (_factures.isEmpty) {
+      return const Center(child: Text('Aucune facture enregistrée dans la table factures.'));
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(24),
+      itemCount: _factures.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, i) {
+        final f = _factures[i];
+        final numero = (f['numero_facture'] ?? 'Non renseigné').toString();
+        final client = (f['client_entreprise'] ?? f['client_nom'] ?? 'Non renseigné').toString();
+        final ht = f['montant_ht'];
+        final tva = f['montant_tva'];
+        final ttc = f['montant_ttc'] ?? f['montant_total'] ?? f['montant'];
+        final devise = (f['devise'] ?? 'USD').toString();
+        final date = f['date_emission'] ?? f['created_at'];
+        String dateStr = 'Non renseigné';
+        if (date != null) {
+          final parsed = DateTime.tryParse(date.toString());
+          if (parsed != null) dateStr = LubumbashiTime.date(parsed);
+        }
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.grey.shade200),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Facture $numero', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    Text('Client : $client', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
+                    Text(
+                      'Émission : $dateStr  •  HT : ${ht ?? 'Non renseigné'} $devise  •  TVA : ${tva ?? 'Non renseigné'} $devise  •  TTC : ${ttc ?? 'Non renseigné'} $devise',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => _ouvrirFacture(f),
+                icon: const Icon(Icons.picture_as_pdf, size: 16),
+                label: const Text('Ouvrir / Télécharger'),
+                style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

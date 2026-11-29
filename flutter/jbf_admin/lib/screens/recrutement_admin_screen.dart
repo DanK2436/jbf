@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
+import '../services/auth_service.dart';
+import '../utils/attachment_opener.dart';
 
 class RecrutementAdminScreen extends StatefulWidget {
   const RecrutementAdminScreen({super.key});
@@ -36,37 +37,23 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
 
   Future<void> _loadRecrutementStatut() async {
     try {
-      final url = '${AppConfig.apiBaseUrl}/recrutement/statut';
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
+      final sbUrl = '${AppConfig.supabaseUrl}/rest/v1/config_cles_api?cle_nom=eq.recrutement_actif&select=*';
+      final res = await http.get(
+        Uri.parse(sbUrl),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': AuthService.restHeaders()['Authorization']!,
+        },
+      ).timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (mounted && data['recrutement_actif'] != null) {
+        final list = jsonDecode(res.body) as List;
+        if (list.isNotEmpty && mounted) {
           setState(() {
-            _isRecrutementActif = data['recrutement_actif'] == true;
+            _isRecrutementActif = list[0]['cle_valeur'] == 'true' || list[0]['is_active'] == true;
           });
         }
       }
-    } catch (_) {
-      // Fallback Supabase
-      try {
-        final sbUrl = '${AppConfig.supabaseUrl}/rest/v1/config_cles_api?cle_nom=eq.recrutement_actif&select=*';
-        final res = await http.get(
-          Uri.parse(sbUrl),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-          },
-        );
-        if (res.statusCode == 200) {
-          final list = jsonDecode(res.body) as List;
-          if (list.isNotEmpty && mounted) {
-            setState(() {
-              _isRecrutementActif = list[0]['cle_valeur'] == 'true' || list[0]['is_active'] == true;
-            });
-          }
-        }
-      } catch (_) {}
-    }
+    } catch (_) {}
   }
 
   Future<void> _loadCandidatures() async {
@@ -76,7 +63,7 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 5));
 
@@ -122,31 +109,43 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
     setState(() => _isRecrutementActif = target);
 
     try {
-      final url = '${AppConfig.apiBaseUrl}/admin/recrutement/toggle';
-      await http.put(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'actif': target}),
-      ).timeout(const Duration(seconds: 4));
-    } catch (_) {
-      try {
-        final sbUrl = '${AppConfig.supabaseUrl}/rest/v1/config_cles_api';
-        await http.post(
-          Uri.parse(sbUrl),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            'Content-Type': 'application/json',
-            'Prefer': 'resolution=merge-duplicates',
-          },
-          body: jsonEncode({
-            'cle_nom': 'recrutement_actif',
-            'cle_valeur': target ? 'true' : 'false',
-            'is_active': target,
-            'updated_at': DateTime.now().toIso8601String(),
-          }),
+      final sbUrl = '${AppConfig.supabaseUrl}/rest/v1/config_cles_api?on_conflict=cle_nom';
+      final res = await http.post(
+        Uri.parse(sbUrl),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': AuthService.restHeaders()['Authorization']!,
+          'Content-Type': 'application/json',
+          'Prefer': 'resolution=merge-duplicates',
+        },
+        body: jsonEncode({
+          'cle_nom': 'recrutement_actif',
+          'cle_valeur': target ? 'true' : 'false',
+          'is_active': target,
+          'updated_at': DateTime.now().toIso8601String(),
+        }),
+      ).timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        setState(() => _isRecrutementActif = !target);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('La mise à jour du recrutement a échoué (HTTP ${res.statusCode}).'),
+            backgroundColor: AppConfig.dangerRed,
+          ),
         );
-      } catch (_) {}
+        return;
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isRecrutementActif = !target);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible d\'enregistrer le statut de recrutement dans la base.'),
+          backgroundColor: AppConfig.dangerRed,
+        ),
+      );
+      return;
     }
 
     if (!mounted) return;
@@ -214,34 +213,42 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
             onPressed: () async {
               Navigator.of(ctx).pop();
               try {
-                final url = '${AppConfig.apiBaseUrl}/admin/candidatures/$candId/convoquer';
-                final res = await http.post(
-                  Uri.parse(url),
-                  headers: {'Content-Type': 'application/json'},
+                final res = await http.patch(
+                  Uri.parse('${AppConfig.supabaseUrl}/rest/v1/candidatures?id=eq.$candId'),
+                  headers: {
+                    'apikey': AppConfig.supabaseAnonKey,
+                    'Authorization': AuthService.restHeaders()['Authorization']!,
+                    'Content-Type': 'application/json',
+                    'Prefer': 'return=minimal',
+                  },
                   body: jsonEncode({
+                    'statut': 'convoque',
                     'date_convocation': dateCtrl.text.trim(),
                     'lieu_ou_visio': lieuCtrl.text.trim(),
                     'message_consignes': consignesCtrl.text.trim(),
-                    'envoyee_par': 'Direction des Ressources Humaines JBF Services',
                   }),
                 );
-
                 if (!mounted) return;
-                if (res.statusCode == 200) {
+                if (res.statusCode >= 200 && res.statusCode < 300) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Convocation officielle expédiée avec succès à $candEmail !'),
+                      content: Text('Convocation enregistrée pour $candEmail. L\'envoi d\'email automatique n\'est pas branché (pas d\'API locale).'),
                       backgroundColor: AppConfig.successGreen,
                     ),
                   );
                   _loadCandidatures();
                 } else {
-                  throw Exception('Erreur serveur');
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Enregistrement de la convocation impossible (HTTP ${res.statusCode}).'),
+                      backgroundColor: AppConfig.dangerRed,
+                    ),
+                  );
                 }
               } catch (e) {
                 if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Erreur envoi: $e'), backgroundColor: AppConfig.dangerRed),
+                  const SnackBar(content: Text('Enregistrement de la convocation impossible.'), backgroundColor: AppConfig.dangerRed),
                 );
               }
             },
@@ -258,7 +265,7 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
         Uri.parse(url),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': 'application/json',
         },
         body: jsonEncode({'statut': statut, 'updated_at': DateTime.now().toIso8601String()}),
@@ -465,7 +472,7 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
                           final domaine = c['domaine_expertise'] ?? 'Général';
                           final exp = c['annees_experience'] ?? 0;
                           final statut = (c['statut'] ?? 'en_attente').toString();
-                          final cvUrl = c['cv_url'] ?? '';
+                          final attachments = AttachmentOpener.collectFromCandidature(c);
 
                           Color badgeBg = Colors.grey.shade100;
                           Color badgeText = Colors.grey.shade800;
@@ -533,25 +540,21 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
                                 ),
                                 Row(
                                   children: [
-                                    if (cvUrl.isNotEmpty)
-                                      ElevatedButton.icon(
-                                        onPressed: () async {
-                                          if (cvUrl.startsWith('data:')) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(content: Text('CV transmis au format binaire sécurisé.')),
-                                            );
-                                          } else {
-                                            final uri = Uri.parse(cvUrl);
-                                            if (await canLaunchUrl(uri)) launchUrl(uri);
-                                          }
-                                        },
-                                        icon: const Icon(Icons.picture_as_pdf, size: 15),
-                                        label: const Text('Consulter CV'),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.grey.shade800,
-                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                        ),
+                                    ElevatedButton.icon(
+                                      onPressed: () => _openCandidatureDocuments(c),
+                                      icon: const Icon(Icons.attach_file, size: 15),
+                                      label: Text(
+                                        attachments.isEmpty
+                                            ? 'Aucune pièce'
+                                            : (attachments.length == 1
+                                                ? 'Ouvrir la pièce jointe'
+                                                : 'Pièces jointes (${attachments.length})'),
                                       ),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.grey.shade800,
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      ),
+                                    ),
                                     const SizedBox(width: 8),
                                     ElevatedButton.icon(
                                       onPressed: () => _showConvoquerDialog(c),
@@ -581,6 +584,55 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
                       ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openCandidatureDocuments(Map<String, dynamic> c) async {
+    final items = AttachmentOpener.collectFromCandidature(c);
+    if (items.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Aucune pièce jointe ouvrable n'est associée à cette candidature."),
+        ),
+      );
+      return;
+    }
+    if (items.length == 1) {
+      await AttachmentOpener.open(context, items.first['value']!, label: items.first['label'] ?? 'Document');
+      return;
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Pièces jointes du dossier', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              ...items.map((it) => ListTile(
+                    leading: const Icon(Icons.attach_file, color: AppConfig.brandPink),
+                    title: Text(it['label'] ?? 'Document'),
+                    subtitle: Text(
+                      (it['value'] ?? '').startsWith('data:')
+                          ? 'Pièce encodée dans le dossier'
+                          : (it['value'] ?? ''),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      AttachmentOpener.open(context, it['value'] ?? '', label: it['label'] ?? 'Document');
+                    },
+                  )),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -240,18 +240,37 @@
 <script src="js/whatsapp-config.js"></script>
 <script src="js/whatsapp-auth.js"></script>
 <script src="js/client-core.js"></script>
+<script src="js/jbf-3d-flag.js"></script>
 <script src="js/client-3d-forms.js"></script>
 
 <script>
-  let sbClient = null;
-  function getSb() {
-    if (sbClient) return sbClient;
-    if (window.supabase && window.JBF_CLIENT_CONFIG?.SUPABASE_URL) {
-      try {
-        sbClient = window.supabase.createClient(window.JBF_CLIENT_CONFIG.SUPABASE_URL, window.JBF_CLIENT_CONFIG.SUPABASE_ANON_KEY);
-      } catch (e) {}
-    }
-    return sbClient;
+  const SUPABASE_URL = (window.JBF_CLIENT_CONFIG && window.JBF_CLIENT_CONFIG.SUPABASE_URL) || '';
+
+  function profileHeaders(extra) {
+    return (window.clientCore && window.clientCore.getSupabaseRestHeaders)
+      ? window.clientCore.getSupabaseRestHeaders(extra)
+      : Object.assign({
+          apikey: (window.JBF_CLIENT_CONFIG && window.JBF_CLIENT_CONFIG.SUPABASE_ANON_KEY) || '',
+          Authorization: 'Bearer ' + ((window.JBF_CLIENT_CONFIG && window.JBF_CLIENT_CONFIG.SUPABASE_ANON_KEY) || ''),
+          'Content-Type': 'application/json'
+        }, extra || {});
+  }
+
+  function isUuid(value) {
+    return value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  }
+
+  function applyProfileRow(session, data) {
+    session.companyName = data.company || data.company_name || data.entreprise || session.companyName || '';
+    session.contactName = data.full_name || data.nom_complet || data.name || session.contactName || '';
+    session.name = session.contactName;
+    session.email = data.email || session.email;
+    session.phone = data.phone || data.telephone || session.phone || '';
+    session.whatsapp = session.phone;
+    session.city = data.province || data.city || data.ville || session.city || '';
+    session.sector = data.secteur || data.sector || session.sector || '';
+    session.id = data.id || session.id;
+    return session;
   }
 
   document.addEventListener('DOMContentLoaded', async () => {
@@ -263,53 +282,52 @@
       idDisplay.textContent = session.id ? `#CLI-${String(session.id).slice(-6).toUpperCase()}` : '#CLI-PARTENAIRE';
     }
 
-    // Remplissage immédiat avec la session locale
     populateForm(session);
 
-    // Chargement dynamique depuis Supabase (table profiles)
-    const sb = getSb();
-    if (sb && (session.id || clientEmail)) {
-      try {
-        const isUuid = session.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.id);
-        let query = sb.from('profiles').select('*');
-        if (isUuid) {
-          query = query.eq('id', session.id);
-        } else if (clientEmail) {
-          query = query.eq('email', clientEmail);
-        }
-        const { data, error } = await query.maybeSingle();
-
-        if (!error && data) {
-          // Fusionner avec les données fraîches de la base
-          session.companyName = data.company || data.company_name || session.companyName;
-          session.contactName = data.full_name || data.name || session.contactName;
-          session.email = data.email || session.email;
-          session.phone = data.phone || data.telephone || session.phone;
-          session.whatsapp = session.phone;
-          session.city = data.city || data.ville || session.city;
-          session.sector = data.secteur || data.sector || session.sector;
-          session.id = data.id || session.id;
-
-          window.clientCore.setClientSession(session);
-          populateForm(session);
-
-          const badge = document.getElementById('accountSyncBadge');
-          if (badge) badge.innerHTML = '<i class="bi bi-check-all"></i> Données synchronisées (Base Supabase)';
-        }
-      } catch (err) {
-        console.warn('[Supabase Profile Fetch]', err);
+    if (!SUPABASE_URL || !(session.id || clientEmail)) return;
+    try {
+      const tries = [];
+      if (isUuid(session.id)) {
+        tries.push('id=eq.' + encodeURIComponent(session.id));
+        tries.push('user_id=eq.' + encodeURIComponent(session.id));
       }
+      if (clientEmail) tries.push('email=ilike.' + encodeURIComponent(clientEmail));
+      let data = null;
+      for (const filter of tries) {
+        const res = await fetch(SUPABASE_URL + '/rest/v1/profiles?select=*&' + filter, {
+          headers: profileHeaders()
+        });
+        if (!res.ok) continue;
+        const rows = await res.json();
+        if (Array.isArray(rows) && rows[0]) {
+          data = rows[0];
+          break;
+        }
+      }
+      if (data) {
+        session = applyProfileRow(session, data);
+        window.clientCore.setClientSession(session);
+        populateForm(session);
+        const badge = document.getElementById('accountSyncBadge');
+        if (badge) badge.innerHTML = '<i class="bi bi-check-all"></i> Données synchronisées (Base Supabase)';
+      }
+    } catch (err) {
+      console.warn('[Supabase Profile Fetch]', err);
     }
   });
 
   function populateForm(data) {
     if (!data) return;
-    if (data.companyName) document.getElementById('profCompanyName').value = data.companyName;
-    if (data.contactName || data.name) document.getElementById('profContactName').value = data.contactName || data.name;
-    if (data.email) document.getElementById('profEmail').value = data.email;
-    if (data.whatsapp || data.phone) document.getElementById('profWhatsapp').value = data.whatsapp || data.phone;
-    if (data.city) document.getElementById('profCity').value = data.city;
-    if (data.sector) document.getElementById('profSector').value = data.sector;
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val || '';
+    };
+    setVal('profCompanyName', data.companyName);
+    setVal('profContactName', data.contactName || data.name);
+    setVal('profEmail', data.email);
+    setVal('profWhatsapp', data.whatsapp || data.phone);
+    setVal('profCity', data.city);
+    setVal('profSector', data.sector);
   }
 
   async function handleSaveProfile(e) {
@@ -321,49 +339,79 @@
     }
 
     const session = window.clientCore.getClientSession() || {};
-    session.companyName = document.getElementById('profCompanyName').value.trim();
-    session.contactName = document.getElementById('profContactName').value.trim();
-    session.name = session.contactName;
-    session.email = document.getElementById('profEmail').value.trim().toLowerCase();
-    session.whatsapp = document.getElementById('profWhatsapp').value.trim();
-    session.phone = session.whatsapp;
-    session.city = document.getElementById('profCity').value.trim();
-    session.sector = document.getElementById('profSector').value.trim();
-    session.avatar = (session.companyName || session.name || 'CL').substring(0, 2).toUpperCase();
+    const companyName = document.getElementById('profCompanyName').value.trim();
+    const contactName = document.getElementById('profContactName').value.trim();
+    const email = document.getElementById('profEmail').value.trim().toLowerCase();
+    const phone = document.getElementById('profWhatsapp').value.trim();
+    const city = document.getElementById('profCity').value.trim();
+    const sector = document.getElementById('profSector').value.trim();
 
-    // Mise à jour Supabase
-    const sb = getSb();
-    if (sb) {
-      try {
-        const updatePayload = {
-          full_name: session.contactName,
-          company: session.companyName,
-          city: session.city,
-          secteur: session.sector,
-          phone: session.whatsapp,
-          email: session.email,
-          updated_at: new Date().toISOString()
-        };
+    session.companyName = companyName;
+    session.contactName = contactName;
+    session.name = contactName;
+    session.email = email;
+    session.whatsapp = phone;
+    session.phone = phone;
+    session.city = city;
+    session.sector = sector;
+    session.avatar = (companyName || contactName || 'CL').substring(0, 2).toUpperCase();
 
-        const isUuid = session.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.id);
-        if (isUuid) {
-          await sb.from('profiles').update(updatePayload).eq('id', session.id);
-        } else {
-          await sb.from('profiles').update(updatePayload).eq('email', session.email);
+    const updatePayload = {
+      full_name: contactName,
+      nom_complet: contactName,
+      company: companyName,
+      entreprise: companyName,
+      city: city,
+      ville: city,
+      province: city,
+      secteur: sector,
+      phone: phone,
+      telephone: phone,
+      updated_at: new Date().toISOString()
+    };
+
+    let saved = false;
+    let lastStatus = 0;
+    try {
+      const filters = [];
+      if (isUuid(session.id)) filters.push('id=eq.' + encodeURIComponent(session.id));
+      if (email) filters.push('email=ilike.' + encodeURIComponent(email));
+      for (const filter of filters) {
+        const res = await fetch(SUPABASE_URL + '/rest/v1/profiles?' + filter, {
+          method: 'PATCH',
+          headers: profileHeaders({ Prefer: 'return=minimal' }),
+          body: JSON.stringify(updatePayload)
+        });
+        lastStatus = res.status;
+        if (res.ok) {
+          saved = true;
+          break;
         }
-      } catch (err) {
-        console.warn('[Supabase Profile Update]', err);
       }
+    } catch (err) {
+      console.warn('[Supabase Profile Update]', err);
+    }
+
+    if (!saved) {
+      window.clientCore.showToast(
+        lastStatus ? ('Le profil n\'a pas pu être enregistré (HTTP ' + lastStatus + ').') : 'Le profil n\'a pas pu être enregistré. Vérifiez votre connexion.',
+        'error'
+      );
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-check2-circle"></i> Enregistrer les Modifications';
+      }
+      return;
     }
 
     window.clientCore.setClientSession(session);
-    window.clientCore.showToast('Profil d\'entreprise mis à jour avec succès.', 'success');
+    window.clientCore.showToast('Profil enregistré. Ces informations seront conservées à la prochaine connexion.', 'success');
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = '<i class="bi bi-check2-circle"></i> Enregistrer les Modifications';
     }
-    setTimeout(() => location.reload(), 600);
   }
+
 </script>
 
 </body>

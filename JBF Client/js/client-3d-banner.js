@@ -236,6 +236,7 @@
       }
 
       animId = requestAnimationFrame(animate);
+      window._jbfBanner3DAnimationId = animId;
 
       if (!prefersReducedMotion) {
         // Accélération fluide au survol
@@ -287,9 +288,28 @@
     animate();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initClient3DBanner);
-  } else {
-    initClient3DBanner();
+  function bootClient3DBanner() {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const start = function () {
+      if (reduced || (window.JBF3D && typeof window.JBF3D.isEnabled === 'function' && !window.JBF3D.isEnabled())) {
+        if (window.JBF3D && typeof window.JBF3D.disableVisuals === 'function') window.JBF3D.disableVisuals();
+        const canvas = document.getElementById('clientBanner3DCanvas');
+        if (canvas) {
+          canvas.style.display = 'none';
+          canvas.setAttribute('aria-hidden', 'true');
+        }
+        return;
+      }
+      initClient3DBanner();
+    };
+    if (window.JBF3D && typeof window.JBF3D.whenReady === 'function') {
+      window.JBF3D.whenReady(start);
+    } else if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
   }
+
+  bootClient3DBanner();
 })();

@@ -22,11 +22,14 @@
   const heroSection = document.getElementById('hero');
   if (!canvas || !heroSection) return;
 
-  // Détection des préférences utilisateur (mouvement réduit ou petit écran mobile)
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (prefersReducedMotion || window.innerWidth < 768) {
-    console.log('[JBF 3D] Mode ultra-rapide mobile / motion réduit activé.');
-    return;
+
+  function hideHeroCanvas() {
+    const el = document.getElementById('hero3DCanvas') || document.querySelector('.hero-3d-canvas');
+    if (el) {
+      el.style.display = 'none';
+      el.setAttribute('aria-hidden', 'true');
+    }
   }
 
   // Variables de scène Three.js
@@ -239,6 +242,7 @@
   // Boucle d'animation 60 FPS
   function animate() {
     animFrameId = requestAnimationFrame(animate);
+    window._hero3DAnimationId = animFrameId;
 
     if (!isVisible) return; // Économie de batterie & processeur
 
@@ -283,10 +287,29 @@
     renderer.render(scene, camera);
   }
 
-  // Initialisation dès que le DOM est prêt
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init3D);
-  } else {
-    init3D();
+  function bootHero3D() {
+    if (prefersReducedMotion || window.innerWidth < 768) {
+      hideHeroCanvas();
+      return;
+    }
+    const start = function () {
+      if (window.JBF3D) {
+        if (typeof window.JBF3D.isHeroEnabled === 'function' && !window.JBF3D.isHeroEnabled()) {
+          if (typeof window.JBF3D.disableVisuals === 'function') window.JBF3D.disableVisuals({ heroOnly: true });
+          else hideHeroCanvas();
+          return;
+        }
+      }
+      init3D();
+    };
+    if (window.JBF3D && typeof window.JBF3D.whenReady === 'function') {
+      window.JBF3D.whenReady(start);
+    } else if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else {
+      start();
+    }
   }
+
+  bootHero3D();
 })();

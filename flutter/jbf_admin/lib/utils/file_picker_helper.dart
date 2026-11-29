@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../services/auth_service.dart';
 
 class LocalPickedFile {
   final String path;
@@ -106,6 +108,47 @@ if (\$dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return 'application/octet-stream';
   }
 
+
+  /// Sélection d'un document officiel (PDF / image) sur mobile et bureau.
+  static Future<LocalPickedFile?> pickOfficialDocument() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx'],
+        withData: true,
+      );
+      if (result != null && result.files.isNotEmpty) {
+        final f = result.files.first;
+        Uint8List? bytes = f.bytes;
+        if (bytes == null && f.path != null && f.path!.isNotEmpty && !kIsWeb) {
+          bytes = await File(f.path!).readAsBytes();
+        }
+        if (bytes != null && bytes.isNotEmpty) {
+          final sizeInBytes = bytes.length;
+          String sizeFormatted;
+          if (sizeInBytes < 1024) {
+            sizeFormatted = '$sizeInBytes B';
+          } else if (sizeInBytes < 1024 * 1024) {
+            sizeFormatted = '${(sizeInBytes / 1024).toStringAsFixed(1)} KB';
+          } else {
+            sizeFormatted = '${(sizeInBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+          }
+          return LocalPickedFile(
+            path: f.path ?? f.name,
+            name: f.name,
+            sizeFormatted: sizeFormatted,
+            sizeInBytes: sizeInBytes,
+            bytes: bytes,
+          );
+        }
+      }
+    } catch (_) {}
+    return pickFile(
+      filter: 'Documents (*.pdf, *.png, *.jpg)|*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.doc;*.docx',
+      title: 'Joindre un document officiel',
+    );
+  }
+
   /// Téléverse le fichier vers Supabase Storage (bucket 'documents' ou 'galerie')
   /// et retourne l'URL publique directe accessible.
   static Future<String?> uploadToSupabase({
@@ -122,7 +165,7 @@ if (\$dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         Uri.parse(uploadUrl),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
           'Content-Type': mimeType,
           'x-upsert': 'true',
         },

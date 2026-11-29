@@ -6,6 +6,7 @@ import '../models/admin_models.dart';
 import '../services/supabase_service.dart';
 import '../services/otp_service.dart';
 import '../widgets/circular_pie_chart.dart';
+import '../services/auth_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   final Function(int) onNavigate;
@@ -48,7 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?select=id'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
@@ -65,7 +66,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/comptabilite_ecritures?select=type_operation,montant'),
         headers: {
           'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Authorization': AuthService.restHeaders()['Authorization']!,
         },
       ).timeout(const Duration(seconds: 4));
       if (resFinance.statusCode == 200) {
@@ -110,7 +111,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       color: AppConfig.brandPink,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(24.0),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 450 ? 16.0 : 24.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -323,34 +324,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ],
                           ),
                           const SizedBox(height: 20),
-                          CircularPieChart(
-                            items: [
-                              PieChartItem(
-                                label: 'Mines & Extraction',
-                                value: minesCount > 0 ? minesCount.toDouble() : 4.0,
-                                color: AppConfig.brandPink,
+                          if (totalItems <= 0)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                'Aucun dossier à répartir pour le moment.',
+                                style: TextStyle(color: Colors.grey),
                               ),
-                              PieChartItem(
-                                label: 'BTP & Génie Civil',
-                                value: btpCount > 0 ? btpCount.toDouble() : 3.0,
-                                color: Colors.blue.shade700,
-                              ),
-                              PieChartItem(
-                                label: 'Catering HACCP',
-                                value: cateringCount > 0 ? cateringCount.toDouble() : 3.0,
-                                color: Colors.orange.shade700,
-                              ),
-                              PieChartItem(
-                                label: 'Maintenance & Soudure',
-                                value: maintenanceCount > 0 ? maintenanceCount.toDouble() : 2.0,
-                                color: Colors.teal.shade700,
-                              ),
-                            ],
-                            centerTitle: totalItems > 0 ? '$totalItems' : '12',
-                            centerSubtitle: 'DOSSIERS',
-                            chartRadius: 60,
-                            strokeWidth: 18,
-                          ),
+                            )
+                          else
+                            CircularPieChart(
+                              items: [
+                                if (minesCount > 0)
+                                  PieChartItem(
+                                    label: 'Mines & Extraction',
+                                    value: minesCount.toDouble(),
+                                    color: AppConfig.brandPink,
+                                  ),
+                                if (btpCount > 0)
+                                  PieChartItem(
+                                    label: 'BTP & Génie Civil',
+                                    value: btpCount.toDouble(),
+                                    color: Colors.blue.shade700,
+                                  ),
+                                if (cateringCount > 0)
+                                  PieChartItem(
+                                    label: 'Catering HACCP',
+                                    value: cateringCount.toDouble(),
+                                    color: Colors.orange.shade700,
+                                  ),
+                                if (maintenanceCount > 0)
+                                  PieChartItem(
+                                    label: 'Maintenance & Soudure',
+                                    value: maintenanceCount.toDouble(),
+                                    color: Colors.teal.shade700,
+                                  ),
+                              ],
+                              centerTitle: '$totalItems',
+                              centerSubtitle: 'DOSSIERS',
+                              chartRadius: 60,
+                              strokeWidth: 18,
+                            ),
                           const SizedBox(height: 20),
                           const Divider(height: 1),
                           const SizedBox(height: 16),

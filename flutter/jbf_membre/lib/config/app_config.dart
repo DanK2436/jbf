@@ -6,8 +6,11 @@ class AppConfig {
   static const String version = '2.0.0';
 
   // Base API & Supabase
-  static const String apiBaseUrl = 'http://localhost:3001/api';
-  static const String fallbackApiUrl = 'http://localhost:8080/api';
+  // Pas d'URL de backend production inventée : les actions passent par Supabase REST.
+  // Laissé uniquement comme constante documentaire ; ne plus l'appeler depuis les écrans.
+  // Inutilisé : pas d'API locale de production. Les appels data passent par Supabase REST.
+  static const String apiBaseUrl = '';
+  static const String fallbackApiUrl = '';
   static const String supabaseUrl = 'https://dvzwqxcaiagczyonrhsg.supabase.co';
   static const String supabaseAnonKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o';
