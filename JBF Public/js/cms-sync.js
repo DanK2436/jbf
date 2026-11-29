@@ -355,16 +355,31 @@
 
     // 2. CONTACTS OFFICIELS MIS À JOUR PAR L'ADMIN
     if (configMap['contact_whatsapp']) {
-      const cleanWa = configMap['contact_whatsapp'].replace(/[^0-9]/g, '');
-      document.querySelectorAll('a[href*="wa.me"]').forEach((a) => {
-        a.href = 'https://wa.me/' + cleanWa + '?text=' + encodeURIComponent('Bonjour JBF Service SARL');
-        if (a.textContent.includes('WhatsApp')) {
-          a.textContent = 'WhatsApp : ' + configMap['contact_whatsapp'];
-        }
-      });
-      document.querySelectorAll('.cms-contact-whatsapp').forEach((el) => {
-        el.textContent = configMap['contact_whatsapp'];
-      });
+      const rawWa = String(configMap['contact_whatsapp']).trim();
+      const cleanWa = rawWa.replace(/[^0-9]/g, '');
+      if (cleanWa) {
+        const waHref = 'https://wa.me/' + cleanWa + '?text=' + encodeURIComponent('Bonjour JBF Service SARL');
+        const waLabel = 'WhatsApp : ' + rawWa;
+        document.querySelectorAll('a[href*="wa.me"]').forEach((a) => {
+          a.href = waHref;
+          a.title = 'Contacter JBF Service sur WhatsApp (' + rawWa + ')';
+          const floatingLabel = a.querySelector('.whatsapp-floating-number');
+          if (floatingLabel) {
+            floatingLabel.textContent = waLabel;
+            a.setAttribute('aria-label', waLabel);
+            return;
+          }
+          if (a.querySelector('svg, i, img')) return;
+          if (a.classList.contains('cms-contact-whatsapp') || a.textContent.includes('WhatsApp')) {
+            a.textContent = waLabel;
+          }
+        });
+        document.querySelectorAll('.cms-contact-whatsapp').forEach((el) => {
+          if (el.classList.contains('whatsapp-floating-number')) return;
+          if (el.matches('a[href*="wa.me"]')) return;
+          el.textContent = rawWa;
+        });
+      }
     }
 
     if (configMap['contact_appels']) {

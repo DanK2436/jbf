@@ -98,12 +98,16 @@
   }
 
   async function fetchConfig() {
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = null;
     try {
+      if (controller) timer = setTimeout(function () { controller.abort(); }, 2000);
       var res = await fetch(SUPABASE_URL + '/rest/v1/config_cles_api?select=cle_nom,cle_valeur', {
         headers: {
           apikey: SUPABASE_ANON_KEY,
           Authorization: 'Bearer ' + SUPABASE_ANON_KEY
-        }
+        },
+        signal: controller ? controller.signal : undefined
       });
       if (!res.ok) return;
       var rows = await res.json();
@@ -114,7 +118,9 @@
       });
       configMap = Object.assign({}, configMap, map);
     } catch (_) {
-      // Chargement impossible : on laisse la 3D activée (hors reduced-motion).
+      // Chargement impossible ou trop lent : on laisse la 3D activée (hors reduced-motion).
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

@@ -293,21 +293,21 @@
       return;
     }
     const start = function () {
-      if (window.JBF3D) {
+      // Une fois le CMS résolu, respecter l'interrupteur (site + override héros).
+      if (window.JBF3D && typeof window.JBF3D.isResolved === 'function' && window.JBF3D.isResolved()) {
         if (typeof window.JBF3D.isHeroEnabled === 'function' && !window.JBF3D.isHeroEnabled()) {
           if (typeof window.JBF3D.disableVisuals === 'function') window.JBF3D.disableVisuals({ heroOnly: true });
           else hideHeroCanvas();
           return;
         }
       }
-      init3D();
+      if (!renderer) init3D();
     };
+    // Comme sur main : démarrer tout de suite pour afficher la scène professionnelle,
+    // sans attendre le chargement CMS. Le flag pourra couper ensuite.
+    start();
     if (window.JBF3D && typeof window.JBF3D.whenReady === 'function') {
       window.JBF3D.whenReady(start);
-    } else if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', start);
-    } else {
-      start();
     }
   }
 

@@ -415,6 +415,7 @@ button { font-family: 'Inter', sans-serif; cursor: pointer; }
 .hero-bg-photo {
   position: absolute;
   inset: 0;
+  z-index: 0;
   background-color: #1a0010;
   background-image:
     linear-gradient(118deg, rgba(230, 0, 126, 0.42) 0%, rgba(139, 0, 74, 0.35) 38%, rgba(0, 0, 0, 0.55) 100%),
@@ -497,6 +498,7 @@ button { font-family: 'Inter', sans-serif; cursor: pointer; }
 .hero-overlay {
   position: absolute;
   inset: 0;
+  z-index: 0;
   background: linear-gradient(
     102deg,
     rgba(0, 0, 0, 0.78) 0%,
@@ -1865,14 +1867,13 @@ select.fc-input option:checked,
 @keyframes bootDismiss {
   to { visibility: hidden; pointer-events: none; }
 }
-@media (prefers-reduced-motion: reduce) {
 html.jbf-3d-disabled #hero3DCanvas,
 html.jbf-3d-disabled .hero-3d-canvas,
 html.jbf-3d-disabled #auth3DCanvas,
 html.jbf-3d-disabled #clientBanner3DCanvas {
   display: none !important;
 }
-
+@media (prefers-reduced-motion: reduce) {
   .boot-overlay { animation: bootDismiss 0s linear 0.4s forwards; }
   .boot-logo { animation: none; clip-path: none; }
 }
@@ -2004,16 +2005,18 @@ img, svg, video, canvas, table { max-width: 100%; }
   fill: currentColor;
 }
 @media (max-width: 600px) {
-  .whatsapp-floating-btn span { display: none; }
   .whatsapp-floating-btn {
-    padding: 14px;
-    width: 52px;
-    height: 52px;
+    padding: 10px 12px;
+    width: auto;
+    max-width: calc(100vw - 36px);
+    height: auto;
     justify-content: center;
-    border-radius: 50%;
+    border-radius: 999px;
     bottom: 18px;
     right: 18px;
+    font-size: 0.78rem;
   }
+  .whatsapp-floating-btn span { display: inline; }
 }
 
 /* Identité officielle injectée depuis le CMS (pages légales) */

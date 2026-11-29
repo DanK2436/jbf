@@ -858,7 +858,7 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      '+243 97 034 9724 • Ligne d\'astreinte immédiate chantiers miniers',
+                      '+243 970 349 724 • Ligne d\'astreinte immédiate chantiers miniers',
                       style: TextStyle(color: Colors.white70, fontSize: 13),
                     ),
                     const SizedBox(height: 16),

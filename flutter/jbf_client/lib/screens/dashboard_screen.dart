@@ -573,7 +573,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Service Client direct JBF Services disponible 24/7 sur WhatsApp et par ligne directe.',
+                          'Service Client direct 24/7 — WhatsApp : +243 970 349 724',
                           style: TextStyle(fontSize: 12, color: Color(0xFF166534)),
                         ),
                       ],
@@ -586,7 +586,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     onPressed: _openWhatsApp,
                     icon: const Icon(Icons.send, size: 16),
-                    label: const Text('Contacter sur WhatsApp'),
+                    label: const Text('WhatsApp : +243 970 349 724'),
                   ),
                 ],
               ),
