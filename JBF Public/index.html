@@ -121,6 +121,26 @@
   </style>
 </head>
 <body>
+<div class="boot-overlay" id="bootOverlay">
+  <img class="boot-logo" src="assets/logo.png" alt="JBF Service" width="240" height="72">
+</div>
+<script>
+(function () {
+  var el = document.getElementById('bootOverlay');
+  if (!el) return;
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function done() {
+    if (!el.isConnected) return;
+    el.remove();
+  }
+  var img = el.querySelector('img');
+  if (img) img.addEventListener('error', done);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') done();
+  });
+  setTimeout(done, reduce ? 400 : 6200);
+})();
+</script>
 
 <!-- NAVBAR -->
 <nav class="navbar navbar-transparent" id="navbar">
