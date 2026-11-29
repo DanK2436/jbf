@@ -33,7 +33,13 @@
       add(String(cfg.API_BASE_URL).replace(/\/api\/?$/, '') + '/api');
     }
 
-    // Ne pas ajouter localhost:3001 : ce backend n'est pas un service de production.
+    // Même origine sur Netlify / production (fonctions /api/auth/*). Pas de localhost:3001.
+    if (!isGitHubPagesHost() && origin && window.location && /^https?:$/.test(window.location.protocol)) {
+      const host = window.location.hostname || '';
+      if (host && host !== 'localhost' && host !== '127.0.0.1') {
+        add(origin + '/api');
+      }
+    }
 
     return bases;
   }

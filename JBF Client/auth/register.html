@@ -854,6 +854,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="../js/config.js"></script>
+<script src="../../supabase/otp-api.js"></script>
 <script src="../../supabase/mail-service.js"></script>
 <!-- Three.js 3D WebGL Engine & Auth Scene -->
 <script src="../js/jbf-3d-flag.js"></script>
@@ -1203,40 +1204,9 @@
     if (await profileEmailExists(email)) {
       throw new Error(alreadyExistsMessage());
     }
-    const client = getRegisterAuthClient();
-    if (!client) throw new Error('Supabase Auth est indisponible.');
-    const { data, error } = await client.auth.signUp({
-      email,
-      password: formData.password,
-      options: {
-        data: {
-          full_name: formData.displayName,
-          company: formData.company || formData.displayName,
-          phone: formData.fullPhone
-        }
-      }
-    });
-    if (signupLooksExisting(data, error)) {
-      throw new Error(alreadyExistsMessage());
-    }
-    if (error) {
-      throw new Error(error.message || "Impossible de créer le compte. Vérifiez l'adresse e-mail et réessayez.");
-    }
-    const userId = data && data.user && data.user.id;
-    if (!userId) {
-      throw new Error("Supabase Auth n'a pas renvoyé d'identifiant utilisateur.");
-    }
-    formData.authUserId = userId;
-    if (data.session && data.session.access_token) {
-      const inserted = await insertProfileIfAbsent(userId, data.session.access_token);
-      if (!inserted.ok) throw new Error(inserted.error);
-      persistAuthSession(data.user, {
-        companyName: formData.company || formData.displayName,
-        contactName: formData.contact || formData.displayName,
-        phone: formData.fullPhone
-      }, data.session.access_token);
-      formData.registeredSession = true;
-    }
+    if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
+    formData.registeredSession = false;
+    await window.JBFOtpApi.send({ email, purpose: 'register' });
   }
 
   // ── Compte à rebours renvoi ──
@@ -1272,10 +1242,8 @@
     resendBtn.textContent = 'Envoi...';
 
     try {
-      const client = getRegisterAuthClient();
-      if (!client) throw new Error('Supabase Auth est indisponible.');
-      const { error } = await client.auth.resend({ type: 'signup', email: formData.email });
-      if (error) throw new Error(error.message || 'Impossible de renvoyer le code.');
+      if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
+      await window.JBFOtpApi.send({ email: formData.email, purpose: 'register' });
 
       showAlert('Un nouveau code de vérification a été envoyé à votre adresse email.', 'success');
       startResendCountdown();
@@ -1359,31 +1327,42 @@
     btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Création de votre espace en cours...';
 
     try {
-      const client = getRegisterAuthClient();
-      if (!client) throw new Error('Supabase Auth est indisponible.');
+      if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
       const email = (formData.email || '').trim().toLowerCase();
-      let data = null;
-      let lastError = null;
-      for (const typ of ['signup', 'email', 'magiclink']) {
-        const res = await client.auth.verifyOtp({ email, token: enteredCode, type: typ });
-        if (!res.error && res.data && res.data.session && res.data.session.access_token && res.data.user) {
-          data = res.data;
-          break;
-        }
-        lastError = res.error;
+      const result = await window.JBFOtpApi.register({
+        email,
+        token: enteredCode,
+        purpose: 'register',
+        password: formData.password,
+        full_name: formData.displayName,
+        phone: formData.fullPhone,
+        company: formData.company || formData.displayName
+      });
+      if (!result || result.success === false) {
+        throw new Error((result && result.error) || 'Code de vérification incorrect ou expiré.');
       }
-      if (!data) {
-        throw new Error((lastError && lastError.message) || 'Code de vérification incorrect ou expiré.');
+      const accessToken = result.session && result.session.access_token;
+      if (!accessToken || !result.user) {
+        throw new Error("Le compte a été vérifié mais la session n'a pas pu être établie. Connectez-vous avec votre mot de passe.");
       }
-
-      const inserted = await insertProfileIfAbsent(data.user.id, data.session.access_token);
-      if (!inserted.ok) throw new Error(inserted.error);
-
-      persistAuthSession(data.user, {
+      const client = getRegisterAuthClient();
+      if (client && result.session.refresh_token) {
+        try {
+          await client.auth.setSession({
+            access_token: accessToken,
+            refresh_token: result.session.refresh_token
+          });
+        } catch (_) {}
+      }
+      if (result.user.id) {
+        const inserted = await insertProfileIfAbsent(result.user.id, accessToken);
+        if (!inserted.ok) throw new Error(inserted.error);
+      }
+      persistAuthSession(result.user, {
         companyName: formData.company || formData.displayName,
         contactName: formData.contact || formData.displayName,
         phone: formData.fullPhone
-      }, data.session.access_token);
+      }, accessToken);
 
       showAlert('Vérification réussie ! Bienvenue sur votre Espace Client JBF.', 'success');
       setTimeout(() => {

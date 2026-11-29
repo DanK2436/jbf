@@ -58,6 +58,7 @@
   <link rel="stylesheet" href="../css/main.css">
   <!-- Supabase CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../../supabase/otp-api.js"></script>
   <style>
     /* ── Conteneur principal ── */
     .auth-container {
@@ -1019,8 +1020,8 @@
     return { ok: true };
   }
 
-  async function sendOtpViaSupabase() {
-    const email = document.getElementById('s1_email').value.trim();
+  async function sendOtpViaBackend() {
+    const email = document.getElementById('s1_email').value.trim().toLowerCase();
     const pwd = document.getElementById('s3_pwd').value;
     const btn = document.getElementById('btnCreateAccount');
 
@@ -1028,79 +1029,38 @@
       showError('s1_email', 'e_email');
       return false;
     }
-
-    if (!pwd || pwd.length < 6) {
+    if (!pwd || pwd.length < 8) {
       showError('s3_pwd', 'e_pwd');
+      return false;
+    }
+    if (!window.JBFOtpApi) {
+      alert("Le module d'envoi OTP n'est pas chargé.");
       return false;
     }
 
     btn.disabled = true;
-    btn.textContent = "Inscription en cours...";
+    btn.textContent = "Envoi du code...";
 
     try {
-      const cleanEmail = email.toLowerCase();
-      if (await publicProfileEmailExists(cleanEmail)) {
+      if (await publicProfileEmailExists(email)) {
         throw new Error('Un compte existe déjà avec cette adresse.');
       }
-
-      const fullName = document.getElementById('s1_nom').value.trim();
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: pwd,
-        options: {
-          data: {
-            name: fullName,
-            full_name: fullName,
-            role: 'client'
-          }
-        }
-      });
-
-      if (signupLooksExisting(data, error)) {
-        throw new Error('Un compte existe déjà avec cette adresse.');
-      }
-      if (error) throw new Error(error.message || "Impossible d'enregistrer le compte.");
-      if (!data || !data.user || !data.user.id) {
-        throw new Error("Supabase Auth n'a pas renvoyé d'identifiant utilisateur.");
-      }
-
-      const inserted = await insertPublicClientProfile(data.user.id, cleanEmail, fullName);
-      if (!inserted.ok) throw new Error(inserted.error);
-
-      console.log('[Frontend] Utilisateur créé, OTP envoyé par Supabase');
-
-      // L'OTP est envoyé automatiquement par Supabase à l'email
-      // Passer à l'étape 4 pour la saisie du code
+      await window.JBFOtpApi.send({ email, purpose: 'register' });
       goToStep(4);
       document.getElementById('verifyEmailDisplay').textContent = email;
-
-      // Afficher les instructions
       const waitingStatus = document.getElementById('waitingStatus');
-      if (waitingStatus) {
-        waitingStatus.style.display = 'block';
-      }
-
-      // Vérifier toutes les 3 secondes si l'utilisateur s'est connecté
-      checkSessionInterval = setInterval(async () => {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) {
-          clearInterval(checkSessionInterval);
-          window.location.href = "login.html?verified=true";
-        }
-      }, 3000);
-
+      if (waitingStatus) waitingStatus.style.display = 'block';
       return true;
-
     } catch (err) {
-      console.error("Erreur inscription Supabase:", err);
-      alert(err.message || "Impossible d'enregistrer le compte. Veuillez réessayer.");
+      alert(err.message || "Impossible d'envoyer le code. Veuillez réessayer.");
       btn.disabled = false;
       btn.textContent = "Créer mon compte →";
       return false;
     }
   }
+  const sendOtpViaSupabase = sendOtpViaBackend;
 
-  function stopSessionCheck() {
+    function stopSessionCheck() {
     if (checkSessionInterval) {
       clearInterval(checkSessionInterval);
       checkSessionInterval = null;
@@ -1110,9 +1070,11 @@
   /* ======================================================
       VALIDATION DU CODE OTP (ÉTAPE 4) VIA SUPABASE
       ====================================================== */
-  async function verifyOtpFromSupabase() {
-    const email = document.getElementById('s1_email').value.trim();
+  async function verifyOtpFromBackend() {
+    const email = document.getElementById('s1_email').value.trim().toLowerCase();
     const token = document.getElementById('otpCodeInput').value.trim();
+    const pwd = document.getElementById('s3_pwd').value;
+    const fullName = document.getElementById('s1_nom').value.trim();
     const submitBtn = document.getElementById('btnVerifyOtp');
     const errBox = document.getElementById('s4_error_banner');
     const succBox = document.getElementById('s4_success_banner');
@@ -1127,49 +1089,36 @@
       errOtp.classList.add('visible');
       return;
     }
+    if (!window.JBFOtpApi) {
+      errBox.innerHTML = "<strong>Erreur :</strong> Le module d'envoi OTP n'est pas chargé.";
+      errBox.classList.add('visible');
+      return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.textContent = "Validation en cours...";
 
     try {
-      // Vérifier le code OTP avec Supabase
-      const { error } = await supabase.auth.verifyOtp({
-        email: email,
-        token: token,
-        type: 'email'
+      const result = await window.JBFOtpApi.register({
+        email,
+        token,
+        purpose: 'register',
+        password: pwd,
+        full_name: fullName,
+        name: fullName
       });
-
-      if (error) throw new Error(error.message || 'Code invalide');
-      const { data: sessionData } = await supabase.auth.getSession();
-      const verifiedUser = sessionData && sessionData.session && sessionData.session.user;
-      if (verifiedUser && verifiedUser.id) {
-        const name = document.getElementById('s1_nom').value.trim();
-        await insertPublicClientProfile(verifiedUser.id, email.trim().toLowerCase(), name);
+      if (!result || result.success === false) {
+        throw new Error((result && result.error) || 'Code invalide ou expiré.');
       }
-
-      console.log('[Frontend] Code OTP vérifié avec succès via Supabase');
-
-      // Stocker la session utilisateur
-      localStorage.setItem('jbf_client_session', JSON.stringify(supabase.auth.getSession().data.session));
-      localStorage.setItem('jbf_client_user', JSON.stringify(supabase.auth.getSession().data.user));
-
-      // Passer au succès
-      succBox.textContent = "Code validé avec succès ! Connexion en cours...";
+      if (result.session && result.session.access_token) {
+        localStorage.setItem('jbf_client_session', JSON.stringify(result.session));
+        localStorage.setItem('jbf_client_user', JSON.stringify(result.user || { email }));
+      }
+      succBox.textContent = "Code validé avec succès ! Redirection vers la connexion...";
       succBox.classList.add('visible');
-
-      // Redirection après un court délai
-      setTimeout(() => {
-        window.location.href = "login.html?verified=true";
-      }, 1500);
-
+      setTimeout(() => { window.location.href = "login.html?verified=true"; }, 1500);
     } catch (err) {
-      console.error("Erreur validation OTP:", err);
       let msg = err.message || "Code invalide ou expiré.";
-      if (msg.includes("expired") || msg.includes("Token has expired")) {
-        msg = "Ce code a expiré. Cliquez sur 'Renvoyer le code' pour en obtenir un nouveau.";
-      } else if (msg.includes("invalid") || msg.includes("Token is invalid")) {
-        msg = "Le code saisi est incorrect. Veuillez vérifier vos emails.";
-      }
       errBox.innerHTML = `<strong>Erreur de validation :</strong> ${msg}`;
       errBox.classList.add('visible');
     } finally {
@@ -1177,12 +1126,13 @@
       submitBtn.textContent = "Valider le Code";
     }
   }
+  const verifyOtpFromSupabase = verifyOtpFromBackend;
 
-  /* ======================================================
+    /* ======================================================
       RENVOYER L'EMAIL DE CONFIRMATION (via Supabase)
       ====================================================== */
-  async function resendOtpFromSupabase() {
-    const email = document.getElementById('s1_email').value.trim();
+  async function resendOtpFromBackend() {
+    const email = document.getElementById('s1_email').value.trim().toLowerCase();
     const resendBtn = document.getElementById('resendBtn');
     const errBox = document.getElementById('s4_error_banner');
     const succBox = document.getElementById('s4_success_banner');
@@ -1193,50 +1143,30 @@
       alert("Veuillez entrer votre adresse email.");
       return;
     }
+    if (!window.JBFOtpApi) {
+      errBox.innerHTML = "<strong>Attention :</strong> Le module d'envoi OTP n'est pas chargé.";
+      errBox.classList.add('visible');
+      return;
+    }
 
     resendBtn.disabled = true;
     resendBtn.textContent = "Envoi en cours...";
 
     try {
-      // Supabase envoie un nouveau OTP
-      await supabase.auth.resend({ type: 'signup', email: email });
-
+      await window.JBFOtpApi.send({ email, purpose: 'register' });
       succBox.textContent = `Un nouveau code de vérification a été envoyé à ${email}.`;
       succBox.classList.add('visible');
-
-      // Recommencer le minuteur de cooldown
-      if (resendCooldown > 0) return;
-      resendCooldown = 60;
-      const cdInterval = setInterval(() => {
-        resendCooldown--;
-        const btn = document.getElementById('resendBtn');
-        if (btn) {
-          btn.textContent = `Renvoyer (${resendCooldown}s)`;
-          btn.disabled = true;
-        }
-        if (resendCooldown <= 0) {
-          clearInterval(cdInterval);
-          if (btn) {
-            btn.textContent = "Renvoyer l'email de confirmation";
-            btn.disabled = false;
-          }
-        }
-      }, 1000);
-
     } catch (err) {
-      console.error("Erreur renvoi OTP Supabase:", err);
-      let msg = err.message || "Impossible de renvoyer l'email.";
-      if (msg.includes("rate limit") || msg.includes("over_email_send_rate_limit")) {
-        msg = "Limite d'envoi atteinte. Veuillez patienter quelques minutes.";
-      }
-      errBox.innerHTML = `<strong>Attention :</strong> ${msg}`;
+      errBox.innerHTML = `<strong>Attention :</strong> ${err.message || "Impossible de renvoyer le code."}`;
       errBox.classList.add('visible');
+    } finally {
       resendBtn.disabled = false;
       resendBtn.textContent = "Renvoyer l'email de confirmation";
     }
   }
+  const resendOtpFromSupabase = resendOtpFromBackend;
 
-  /* ======================================================
+    /* ======================================================
       UTILITAIRES D'ERREURS
       ====================================================== */
   function showError(inputId, errorId) {

@@ -1,0 +1,17 @@
+# Fonctions OTP (Brevo / Resend) exposées sur le même domaine que le site.
+# Variables d'environnement à définir dans Netlify (valeurs jamais commitées) :
+#   BREVO_API_KEY, RESEND_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+#   OTP_HMAC_SECRET (recommandé), MAIL_SENDER_EMAIL, RESEND_FROM (optionnels)
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[functions.auth-otp]
+  included_files = ["backend/**"]
+
+[[redirects]]
+  from = "/api/auth/*"
+  to = "/.netlify/functions/auth-otp"
+  status = 200
+  force = true

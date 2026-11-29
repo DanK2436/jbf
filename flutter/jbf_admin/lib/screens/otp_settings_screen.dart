@@ -98,7 +98,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
     setState(() {
       _isSendingTest = false;
       if (res['success'] == true) {
-        _statusMessage = 'Un e-mail de test a été demandé pour $target. Le code de connexion de l\'administrateur général, lui, est toujours envoyé par Supabase Auth à son e-mail de compte.';
+        _statusMessage = 'Un e-mail de test a été demandé pour $target. Le code de connexion de l\'administrateur général est envoyé par le serveur JBF (Brevo / Resend) à l\'e-mail du compte.';
         _statusIsSuccess = true;
       } else {
         _statusMessage = res['error'] ?? 'Échec de l\'envoi du code test.';
@@ -120,7 +120,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Retirer l\'adresse de test'),
         content: const Text(
-          'Cette action retire uniquement l\'adresse de test enregistrée dans le logiciel. Elle ne désactive pas l\'OTP de connexion de l\'administrateur général, qui reste obligatoire via Supabase Auth.',
+          'Cette action retire uniquement l\'adresse de test enregistrée dans le logiciel. Elle ne désactive pas l\'OTP de connexion de l\'administrateur général, envoyé par le serveur JBF (Brevo / Resend).',
         ),
         actions: [
           TextButton(
@@ -214,7 +214,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Seul l\'administrateur général doit valider un code OTP après le mot de passe. Le code est envoyé à son e-mail Auth par Supabase, et cette étape ne peut pas être désactivée ici. Un sous-admin n\'est pas soumis à l\'OTP.',
+                            'Seul l\'administrateur général doit valider un code OTP après le mot de passe. Le code est envoyé à son e-mail Auth par le serveur JBF (Brevo / Resend), et cette étape ne peut pas être désactivée ici. Un sous-admin n\'est pas soumis à l\'OTP.',
                             style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
                           ),
                         ],
@@ -382,7 +382,7 @@ class _OtpSettingsScreenState extends State<OtpSettingsScreen> {
                     const SizedBox(height: 12),
                     _buildRuleItem(
                       '1. Administrateur général :',
-                      'Après le mot de passe Auth, un code OTP est toujours exigé. Il est envoyé à l\'e-mail du compte Supabase Auth. Cette étape ne peut pas être désactivée depuis cet écran.',
+                      'Après le mot de passe Auth, un code OTP est toujours exigé. Il est envoyé à l\'e-mail du compte par le serveur JBF (Brevo / Resend). Cette étape ne peut pas être désactivée depuis cet écran.',
                     ),
                     const SizedBox(height: 8),
                     _buildRuleItem(

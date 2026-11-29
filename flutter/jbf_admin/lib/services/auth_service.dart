@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/admin_models.dart';
+import 'otp_service.dart';
 
 class AuthService {
   static AuthService? instance;
@@ -205,32 +206,9 @@ class AuthService {
     }
   }
 
-  String _otpErrorMessage(http.Response res, String fallback) {
-    try {
-      final decoded = jsonDecode(res.body);
-      if (decoded is Map) {
-        final msg = (decoded['error_description'] ??
-                decoded['msg'] ??
-                decoded['message'] ??
-                decoded['error'] ??
-                '')
-            .toString()
-            .trim();
-        if (msg.isEmpty) return fallback;
-        final lower = msg.toLowerCase();
-        if (lower.contains('disabled') ||
-            lower.contains('not enabled') ||
-            lower.contains('email logins') ||
-            lower.contains('otp') && lower.contains('not')) {
-          return 'L\'envoi ou la vérification de codes OTP par e-mail n\'est pas activé sur le projet Supabase. Activez Email OTP dans Authentication, puis réessayez.';
-        }
-        return msg;
-      }
-    } catch (_) {}
-    return fallback;
-  }
 
-  /// Envoie un OTP e-mail Supabase Auth au compte de l'admin général déjà authentifié par mot de passe.
+  /// Envoie un OTP e-mail au compte de l'admin général déjà authentifié par mot de passe.
+  /// Transport : backend JBF (Brevo puis Resend). Les sous-admins ne reçoivent pas d'OTP.
   Future<Map<String, dynamic>> sendGeneralAdminOtp() async {
     final user = _currentUser;
     if (user == null || !user.isGeneralAdmin) {
@@ -246,45 +224,10 @@ class AuthService {
         'error': 'Aucun e-mail Auth n\'est associé à ce compte administrateur général.',
       };
     }
-
-    try {
-      final headers = <String, String>{
-        'apikey': AppConfig.supabaseAnonKey,
-        'Content-Type': 'application/json',
-      };
-      if (_isUsableAccessToken(user.token)) {
-        headers['Authorization'] = 'Bearer ${user.token}';
-      }
-      final res = await http
-          .post(
-            Uri.parse('${AppConfig.supabaseUrl}/auth/v1/otp'),
-            headers: headers,
-            body: jsonEncode({
-              'email': email,
-              'create_user': false,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-
-      if (res.statusCode == 200 || res.statusCode == 201) {
-        return {'success': true, 'email': email};
-      }
-      return {
-        'success': false,
-        'error': _otpErrorMessage(
-          res,
-          'L\'envoi du code OTP a échoué. Vérifiez que l\'OTP e-mail est activé sur le projet Supabase.',
-        ),
-      };
-    } catch (_) {
-      return {
-        'success': false,
-        'error': 'Impossible de joindre le serveur d\'authentification pour envoyer le code OTP.',
-      };
-    }
+    return OtpService().sendOtpEmail(email, purpose: 'admin_2fa');
   }
 
-  /// Vérifie le code OTP Auth, puis persiste la session de l'admin général.
+  /// Vérifie le code OTP serveur, puis persiste la session mot de passe déjà établie.
   Future<Map<String, dynamic>> verifyGeneralAdminOtp(String code) async {
     final user = _currentUser;
     if (user == null || !user.isGeneralAdmin) {
@@ -301,48 +244,14 @@ class AuthService {
         'error': 'Saisissez le code à 6 chiffres reçu par e-mail.',
       };
     }
-
-    try {
-      final res = await http
-          .post(
-            Uri.parse('${AppConfig.supabaseUrl}/auth/v1/verify'),
-            headers: {
-              'apikey': AppConfig.supabaseAnonKey,
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({
-              'type': 'email',
-              'email': email,
-              'token': token,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-
-      if (res.statusCode != 200) {
-        return {
-          'success': false,
-          'error': _otpErrorMessage(res, 'Code OTP incorrect ou expiré.'),
-        };
-      }
-
-      final data = jsonDecode(res.body);
-      final accessToken = (data['access_token'] ??
-              (data['session'] is Map ? data['session']['access_token'] : null) ??
-              '')
-          .toString();
-      if (accessToken.isNotEmpty) {
-        _currentUser = user.copyWith(token: accessToken);
-        setSharedAccessToken(currentAccessToken);
-      }
-      await completeLogin();
-      return {'success': true};
-    } catch (_) {
-      return {
-        'success': false,
-        'error': 'Impossible de vérifier le code OTP auprès du serveur d\'authentification.',
-      };
+    final res = await OtpService().verifyServerOtp(email, token, purpose: 'admin_2fa');
+    if (res['success'] != true) {
+      return res;
     }
+    await completeLogin();
+    return {'success': true};
   }
+
 
   Future<void> completeLogin() async {
     if (_currentUser == null) return;

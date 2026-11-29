@@ -40,11 +40,17 @@ class _OtpScreenState extends State<OtpScreen> {
 
   Future<void> _sendInitialOtp() async {
     setState(() => _isSending = true);
-    await _otpService.sendOtpEmail(_currentEmail, agentNom: widget.agentNom);
+    final res = await _otpService.sendOtpEmail(_currentEmail, agentNom: widget.agentNom);
     if (!mounted) return;
     setState(() {
       _isSending = false;
-      _successMessage = 'Code envoyé à $_currentEmail';
+      if (res['success'] == true) {
+        _successMessage = 'Code envoyé à $_currentEmail';
+        _errorMessage = null;
+      } else {
+        _successMessage = null;
+        _errorMessage = (res['error'] ?? "L'envoi du code a échoué.").toString();
+      }
     });
   }
 
@@ -89,11 +95,17 @@ class _OtpScreenState extends State<OtpScreen> {
                 _isSending = true;
                 _errorMessage = null;
               });
-              await _otpService.sendOtpEmail(newMail, agentNom: widget.agentNom);
+              final sent = await _otpService.sendOtpEmail(newMail, agentNom: widget.agentNom);
               if (!mounted) return;
               setState(() {
                 _isSending = false;
-                _successMessage = 'Nouveau code envoyé à $newMail';
+                if (sent['success'] == true) {
+                  _successMessage = 'Nouveau code envoyé à $newMail';
+                  _errorMessage = null;
+                } else {
+                  _successMessage = null;
+                  _errorMessage = (sent['error'] ?? "L'envoi du code a échoué.").toString();
+                }
               });
             },
             child: const Text('Enregistrer & Renvoyer'),
@@ -115,9 +127,8 @@ class _OtpScreenState extends State<OtpScreen> {
       _errorMessage = null;
     });
 
-    final isValid = _otpService.verifyOtp(input);
-
-    if (isValid) {
+    final checked = await _otpService.verifyServerOtp(_currentEmail, input);
+    if (checked['success'] == true) {
       await widget.authService.completeLogin();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -128,7 +139,7 @@ class _OtpScreenState extends State<OtpScreen> {
     } else {
       setState(() {
         _isVerifying = false;
-        _errorMessage = 'Code OTP incorrect ou expiré. Veuillez vérifier votre boîte email ou renvoyer un code.';
+        _errorMessage = (checked['error'] ?? 'Code OTP incorrect ou expiré. Veuillez vérifier votre boîte email ou renvoyer un code.').toString();
       });
     }
   }

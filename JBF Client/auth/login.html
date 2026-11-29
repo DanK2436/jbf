@@ -62,6 +62,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../js/config.js"></script>
+  <script src="../../supabase/otp-api.js"></script>
   <script src="../../supabase/auth-client.js"></script>
   <script src="../../supabase/mail-service.js"></script>
   <!-- Three.js 3D WebGL Engine & Auth Scene -->
@@ -709,7 +710,7 @@
     }
   }
 
-  // 2. EMAIL OTP — Supabase Auth /auth/v1/otp + verify
+  // 2. EMAIL OTP — backend JBF (Brevo puis Resend), pas le mailer Supabase
   async function handleSendEmailOtp() {
     clearAlerts();
     const email = document.getElementById('emailOtpInput').value.trim().toLowerCase();
@@ -723,17 +724,10 @@
     btn.innerHTML = 'Envoi du code...';
 
     try {
-      const client = getAuthClient();
-      if (!client) {
-        throw new Error("Connexion Auth indisponible. Vérifiez la configuration Supabase.");
+      if (!window.JBFOtpApi) {
+        throw new Error("Le module d'envoi OTP n'est pas chargé.");
       }
-      const { error } = await client.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false }
-      });
-      if (error) {
-        throw new Error(authErrorMessage(error, "L'envoi du code OTP a échoué. Vérifiez que l'OTP e-mail est activé sur le projet Supabase."));
-      }
+      await window.JBFOtpApi.send({ email, purpose: 'login' });
 
       activeEmailTarget = email;
       document.getElementById('displayEmailOtpTarget').textContent = email;
@@ -761,31 +755,34 @@
     }
 
     try {
+      if (!window.JBFOtpApi) throw new Error("Le module d'envoi OTP n'est pas chargé.");
+      const result = await window.JBFOtpApi.verify({
+        email: activeEmailTarget,
+        token: code,
+        purpose: 'login'
+      });
+      if (!result?.session?.access_token || !result.user) {
+        throw new Error('Code OTP incorrect ou expiré.');
+      }
+
       const client = getAuthClient();
-      if (!client) throw new Error("Connexion Auth indisponible.");
-
-      let data = null;
-      let error = null;
-      const first = await client.auth.verifyOtp({ email: activeEmailTarget, token: code, type: 'email' });
-      data = first.data;
-      error = first.error;
-      if (error) {
-        const second = await client.auth.verifyOtp({ email: activeEmailTarget, token: code, type: 'magiclink' });
-        data = second.data;
-        error = second.error;
-      }
-      if (error || !data?.user || !data?.session?.access_token) {
-        throw new Error(authErrorMessage(error, 'Code OTP incorrect ou expiré.'));
+      if (client && result.session.refresh_token) {
+        try {
+          await client.auth.setSession({
+            access_token: result.session.access_token,
+            refresh_token: result.session.refresh_token
+          });
+        } catch (_) {}
       }
 
-      const profileData = await loadClientProfile(client, { userId: data.user.id, email: data.user.email });
+      const profileData = await loadClientProfile(client, { userId: result.user.id, email: result.user.email || activeEmailTarget });
       if (isDisabledProfile(profileData)) {
-        await client.auth.signOut();
+        if (client) await client.auth.signOut();
         showError("Ce compte client a été désactivé par l'administration JBF.");
         return;
       }
 
-      persistSession(sessionFromAuth(data.user, profileData, data.session.access_token));
+      persistSession(sessionFromAuth(result.user, profileData, result.session.access_token));
       showSuccess('Code vérifié avec succès ! Redirection en cours...');
       setTimeout(() => { window.location.href = '../dashboard.html'; }, 600);
     } catch (err) {

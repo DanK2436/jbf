@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/client_models.dart';
+import 'otp_service.dart';
 
 String _generateUuidV4() {
   final random = Random.secure();
@@ -296,34 +297,15 @@ class AuthService {
     }
   }
 
-  /// Envoi d'un code OTP à 6 chiffres pour connexion client sans mot de passe
+  /// Envoie un OTP de connexion via le backend JBF (Brevo puis Resend).
   Future<Map<String, dynamic>> sendLoginOtp(String email) async {
     final cleanEmail = email.trim().toLowerCase();
     if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
       return {'success': false, 'error': 'Veuillez saisir une adresse email valide.'};
     }
-    try {
-      final res = await http.post(
-        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/otp'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({'email': cleanEmail}),
-      ).timeout(const Duration(seconds: 8));
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        return {'success': true, 'message': 'Un code de connexion a été envoyé par email.'};
-      }
-      return {
-        'success': false,
-        'error': 'Impossible d\'envoyer un code Auth pour le moment. Utilisez votre mot de passe.',
-      };
-    } catch (e) {
-      return {'success': false, 'error': 'Impossible de joindre le serveur d\'authentification.'};
-    }
+    return OtpService().sendOtpEmail(cleanEmail, purpose: 'login');
   }
 
-  /// Validation du code OTP via Supabase Auth, puis chargement du profil.
   Future<Map<String, dynamic>> verifyOtpAndLogin(String email, String code) async {
     final cleanEmail = email.trim().toLowerCase();
     final cleanCode = code.trim();
@@ -333,28 +315,21 @@ class AuthService {
     }
 
     try {
-      final verifyRes = await http.post(
-        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/verify'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'type': 'email',
-          'email': cleanEmail,
-          'token': cleanCode,
-        }),
-      ).timeout(const Duration(seconds: 8));
-
-      if (verifyRes.statusCode != 200) {
-        return {'success': false, 'error': 'Code OTP invalide ou expiré.'};
+      final otpRes = await OtpService().verifyServerOtp(
+        cleanEmail,
+        cleanCode,
+        purpose: 'login',
+        expectSession: true,
+      );
+      if (otpRes['success'] != true) {
+        return otpRes;
       }
-
-      final authData = jsonDecode(verifyRes.body);
-      final accessToken = (authData['access_token'] ?? '').toString();
-      final userId = authData['user']?['id']?.toString();
+      final session = otpRes['session'] is Map ? Map<String, dynamic>.from(otpRes['session'] as Map) : <String, dynamic>{};
+      final accessToken = (session['access_token'] ?? '').toString();
+      final userMap = otpRes['user'] is Map ? Map<String, dynamic>.from(otpRes['user'] as Map) : <String, dynamic>{};
+      final userId = userMap['id']?.toString();
       if (accessToken.isEmpty) {
-        return {'success': false, 'error': 'La session Auth n\'a pas pu être établie.'};
+        return {'success': false, 'error': "La session Auth n'a pas pu être établie."};
       }
 
       Future<List<dynamic>> loadProfiles(String filter) async {

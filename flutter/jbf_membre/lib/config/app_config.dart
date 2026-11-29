@@ -12,6 +12,25 @@ class AppConfig {
   static const String apiBaseUrl = '';
   static const String fallbackApiUrl = '';
   static const String supabaseUrl = 'https://dvzwqxcaiagczyonrhsg.supabase.co';
+
+  /// Backend OTP (Brevo puis Resend). Surcharge : --dart-define=OTP_API_BASE_URL=https://...
+  static const String otpApiBaseUrl = String.fromEnvironment(
+    'OTP_API_BASE_URL',
+    defaultValue: 'https://jbf-service.com',
+  );
+
+  static String get otpApiOrigin {
+    var raw = otpApiBaseUrl.trim();
+    if (raw.isEmpty) raw = 'https://jbf-service.com';
+    if (raw.endsWith('/')) raw = raw.substring(0, raw.length - 1);
+    if (raw.endsWith('/api')) raw = raw.substring(0, raw.length - 4);
+    return raw;
+  }
+
+  static Uri otpApiUri(String path) {
+    final p = path.startsWith('/') ? path : '/$path';
+    return Uri.parse('$otpApiOrigin/api$p');
+  }
   static const String supabaseAnonKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o';
 

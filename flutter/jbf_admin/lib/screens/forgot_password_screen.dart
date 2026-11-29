@@ -16,7 +16,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
-  int _step = 1; // 1: Email, 2: OTP + New Password, 3: Success
+  int _step = 1;
+  String? _otpChallenge; // 1: Email, 2: OTP + New Password, 3: Success
   bool _isLoading = false;
   String? _errorMessage;
   String? _successMessage;
@@ -45,24 +46,27 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     try {
       final res = await http.post(
-        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/recover'),
+        AppConfig.otpApiUri('/auth/reset-otp/send'),
         headers: {
-          'apikey': AppConfig.supabaseAnonKey,
           'Content-Type': 'application/json',
+          'Accept': 'application/json',
         },
-        body: jsonEncode({'email': email}),
-      ).timeout(const Duration(seconds: 8));
+        body: jsonEncode({'email': email, 'purpose': 'reset'}),
+      ).timeout(const Duration(seconds: 15));
       if (!mounted) return;
-      if (res.statusCode >= 200 && res.statusCode < 300) {
+      final data = jsonDecode(res.body is String ? res.body : '{}');
+      final map = data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+      if (res.statusCode >= 200 && res.statusCode < 300 && map['success'] == true) {
+        _otpChallenge = map['challenge']?.toString();
         setState(() {
           _isLoading = false;
           _step = 2;
-          _successMessage = 'Si un compte Auth existe pour $email, un code ou un lien de récupération a été envoyé.';
+          _successMessage = 'Un code de validation à 6 chiffres a été envoyé à $email.';
         });
       } else {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'L\'envoi de la récupération Auth a échoué (HTTP ${res.statusCode}).';
+          _errorMessage = (map['error'] ?? 'L\'envoi du code de récupération a échoué (HTTP ${res.statusCode}).').toString();
         });
       }
     } catch (e) {
@@ -101,54 +105,27 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     try {
       final email = _emailController.text.trim().toLowerCase();
-      final verifyRes = await http.post(
-        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/verify'),
+      final resetRes = await http.post(
+        AppConfig.otpApiUri('/auth/reset-password'),
         headers: {
-          'apikey': AppConfig.supabaseAnonKey,
           'Content-Type': 'application/json',
+          'Accept': 'application/json',
         },
         body: jsonEncode({
-          'type': 'recovery',
           'email': email,
           'token': code,
+          'newPassword': newPass,
+          'challenge': _otpChallenge,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 15));
 
-      if (verifyRes.statusCode != 200) {
+      final resetData = jsonDecode(resetRes.body is String ? resetRes.body : '{}');
+      final resetMap = resetData is Map ? Map<String, dynamic>.from(resetData) : <String, dynamic>{};
+      if (resetRes.statusCode < 200 || resetRes.statusCode >= 300 || resetMap['success'] != true) {
         if (!mounted) return;
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Code de récupération Auth invalide ou expiré.';
-        });
-        return;
-      }
-
-      final authData = jsonDecode(verifyRes.body);
-      final accessToken = (authData['access_token'] ?? '').toString();
-      if (accessToken.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Impossible d\'ouvrir une session de récupération Auth.';
-        });
-        return;
-      }
-
-      final upd = await http.put(
-        Uri.parse('${AppConfig.supabaseUrl}/auth/v1/user'),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer $accessToken',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({'password': newPass}),
-      ).timeout(const Duration(seconds: 8));
-
-      if (upd.statusCode < 200 || upd.statusCode >= 300) {
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Le mot de passe Auth n\'a pas pu être mis à jour (HTTP ${upd.statusCode}).';
+          _errorMessage = (resetMap['error'] ?? 'Code de récupération invalide ou expiré.').toString();
         });
         return;
       }

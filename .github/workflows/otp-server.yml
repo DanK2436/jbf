@@ -1,0 +1,26 @@
+name: OTP serveur — Brevo / Resend
+
+on:
+  push:
+    branches: [main, 'cursor/**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Contrôle syntaxe et tests OTP
+        run: |
+          node --check backend/otp-service.js
+          node --check backend/mail-send.js
+          node --check backend/otp-http.js
+          node --check netlify/functions/auth-otp.js
+          node --check supabase/otp-api.js
+          node --check backend/server.js
+          node scripts/test_otp_service.js
+          node scripts/test_otp_http.js
