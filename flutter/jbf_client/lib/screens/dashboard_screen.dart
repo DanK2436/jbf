@@ -38,7 +38,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() => _isLoading = true);
     final devis = await _dataService.fetchDevis(clientEmail: widget.client.email);
     final missions = await _dataService.fetchMissions();
-    final factures = await _dataService.fetchFactures();
+    final factures = await _dataService.fetchFactures(
+      clientId: widget.client.id,
+      email: widget.client.email,
+      company: widget.client.companyName,
+    );
 
     if (!mounted) return;
     setState(() {

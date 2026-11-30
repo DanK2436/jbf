@@ -259,42 +259,12 @@ class AuthService {
         }
       }
 
-      // 2. Si le compte n'a pas encore de fiche profil, création active immédiate
-      final newId = _generateUuidV4();
-      final newProfile = {
-        'id': newId,
-        'user_id': newId,
+      return {
+        'success': false,
+        'needsAccount': true,
         'email': cleanEmail,
-        'full_name': cleanEmail.split('@')[0],
-        'nom_complet': cleanEmail.split('@')[0],
-        'company': 'Société Partenaire',
-        'entreprise': 'Société Partenaire',
-        'role': 'client',
-        'statut_compte': 'actif',
-        'statut': 'actif',
-        'is_disabled': false,
-        'is_verified': true,
-        'token': 'token-otp-${DateTime.now().millisecondsSinceEpoch}',
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'error': 'Aucun compte n\'existe pour cette adresse. Créez le compte pour terminer la connexion.',
       };
-
-      try {
-        await http.post(
-          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles'),
-          headers: {
-            'apikey': AppConfig.supabaseAnonKey,
-            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-            'Content-Type': 'application/json',
-            'Prefer': 'resolution=merge-duplicates,return=minimal',
-          },
-          body: jsonEncode(newProfile),
-        );
-      } catch (_) {}
-
-      _currentUser = ClientUser.fromJson(newProfile);
-      await completeLogin();
-      return {'success': true};
 
     } catch (e) {
       return {'success': false, 'error': 'Erreur lors de la connexion OTP : ${e.toString()}'};
@@ -305,6 +275,27 @@ class AuthService {
     if (_currentUser == null) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionKey, jsonEncode(_currentUser!.toJson()));
+  }
+
+  Future<bool> _compteExistant(String email) async {
+    final headers = {
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+    };
+    final encoded = Uri.encodeComponent(email);
+    for (final url in [
+      '${AppConfig.supabaseUrl}/rest/v1/profiles?email=ilike.$encoded&select=id&limit=1',
+      '${AppConfig.supabaseUrl}/rest/v1/admin_accounts?email=ilike.$encoded&select=id&limit=1',
+    ]) {
+      try {
+        final res = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final rows = jsonDecode(res.body);
+          if (rows is List && rows.isNotEmpty) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   /// Inscription d'un nouveau compte client dans Supabase
@@ -321,6 +312,11 @@ class AuthService {
 
     if (cleanEmail.isEmpty || cleanPass.isEmpty || contactName.trim().isEmpty) {
       return {'success': false, 'error': 'Veuillez remplir tous les champs obligatoires.'};
+    }
+
+    final taken = await _compteExistant(cleanEmail);
+    if (taken) {
+      return {'success': false, 'error': 'Cette adresse est déjà utilisée par un compte. Connectez-vous avec elle.'};
     }
 
     try {

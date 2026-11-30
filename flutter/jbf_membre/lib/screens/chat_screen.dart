@@ -21,27 +21,53 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
   // Canaux
   late String _currentCanal;
-  String _subCanalCollaboration = 'chef_avec_membres';
+  String _subCanalCollaboration = 'equipe';
 
   List<ChatMessage> _messages = [];
   final _msgController = TextEditingController();
 
-  String get _directionCanalQuery =>
-      'in.(membre_${widget.user.id},membre_${widget.user.email},direction_generale)';
+  bool get _isChef {
+    final text = '${widget.user.poste} ${widget.user.role}'.toLowerCase();
+    return text.contains('chef');
+  }
+
+  String get _sectionKey {
+    var value = widget.user.sectionNom.toLowerCase();
+    const letters = {
+      'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+      'à': 'a', 'â': 'a', 'ù': 'u', 'û': 'u',
+      'ô': 'o', 'î': 'i', 'ï': 'i', 'ç': 'c',
+    };
+    letters.forEach((from, to) => value = value.replaceAll(from, to));
+    value = value.replaceAll(RegExp(r'[^a-z0-9]+'), '_').replaceAll(RegExp(r'^_|_$'), '');
+    return value.isEmpty ? 'general' : value;
+  }
+
+  String get _equipeCanal => 'equipe_$_sectionKey';
+
+  String get _directionFilter {
+    final parts = <String>['canal_type.eq.${Uri.encodeComponent('membre_${widget.user.id}')}'];
+    final email = widget.user.email.trim().toLowerCase();
+    if (email.isNotEmpty) {
+      parts.add('canal_type.eq.${Uri.encodeComponent('membre_$email')}');
+    }
+    return 'or=(${parts.join(',')})';
+  }
+
+  String _resolveCanal(String choice) {
+    if (choice == 'entre_chefs_section' && _isChef) return 'entre_chefs_section';
+    return _equipeCanal;
+  }
 
   @override
   void initState() {
     super.initState();
-    _currentCanal = _directionCanalQuery;
+    _currentCanal = _directionFilter;
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) {
         setState(() {
-          if (_tabController.index == 0) {
-            _currentCanal = _directionCanalQuery;
-          } else {
-            _currentCanal = _subCanalCollaboration;
-          }
+          _currentCanal = _tabController.index == 0 ? _directionFilter : _resolveCanal(_subCanalCollaboration);
         });
         _loadMessages();
       }
@@ -58,7 +84,11 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
   Future<void> _loadMessages() async {
     setState(() => _isLoading = true);
-    final list = await _supabase.fetchChatMessages(_currentCanal, myName: widget.user.fullName);
+    final list = await _supabase.fetchChatMessages(
+      _currentCanal,
+      myName: widget.user.fullName,
+      rawFilter: _currentCanal.startsWith('or=') ? _currentCanal : null,
+    );
     if (!mounted) return;
     setState(() {
       _messages = list;
@@ -72,16 +102,22 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
     _msgController.clear();
 
-    final canalToSend = _tabController.index == 0
-        ? 'membre_${widget.user.id}'
-        : _currentCanal;
+    final canalToSend = _tabController.index == 0 ? 'membre_${widget.user.id}' : _resolveCanal(_subCanalCollaboration);
+    if (canalToSend == 'entre_chefs_section' && !_isChef) return;
 
-    await _supabase.sendChatMessage(
+    final sent = await _supabase.sendChatMessage(
       senderName: widget.user.fullName,
       avatar: widget.user.avatar,
       message: text,
       canal: canalToSend,
+      expediteurId: widget.user.id,
+      sectionNom: widget.user.sectionNom,
     );
+    if (!sent && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Le message n\'a pas été envoyé.'), backgroundColor: AppConfig.dangerRed),
+      );
+    }
 
     _loadMessages();
   }
@@ -284,16 +320,15 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                   const SizedBox(width: 10),
                   Expanded(
                     child: SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'chef_avec_membres', label: Text('Chef avec ses Membres')),
-                        ButtonSegment(value: 'entre_chefs_section', label: Text('Entre Chefs de Section')),
-                        ButtonSegment(value: 'technique_chantiers', label: Text('Chantiers & Terrain')),
+                      segments: [
+                        const ButtonSegment(value: 'equipe', label: Text('Ma section')),
+                        if (_isChef) const ButtonSegment(value: 'entre_chefs_section', label: Text('Entre chefs')),
                       ],
                       selected: {_subCanalCollaboration},
                       onSelectionChanged: (val) {
                         setState(() {
                           _subCanalCollaboration = val.first;
-                          _currentCanal = _subCanalCollaboration;
+                          _currentCanal = _resolveCanal(_subCanalCollaboration);
                         });
                         _loadMessages();
                       },
@@ -313,7 +348,9 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                         ? const Center(child: CircularProgressIndicator(color: AppConfig.brandPink))
                         : _messages.isEmpty
                             ? Center(
-                                child: Text('Aucun message sur ce fil (#$_currentCanal). Écrivez le premier message.'),
+                                child: Text(_tabController.index == 0
+                                    ? 'Aucun message avec la direction. Écrivez le premier message.'
+                                    : 'Aucun message sur ce fil. Écrivez le premier message.'),
                               )
                             : ListView.builder(
                                 padding: const EdgeInsets.all(16),

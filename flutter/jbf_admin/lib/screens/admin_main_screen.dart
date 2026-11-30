@@ -16,7 +16,11 @@ import 'gallery_management_screen.dart';
 import 'cms_content_manager_screen.dart';
 import 'evaluations_screen.dart';
 import 'audit_screen.dart';
+import 'visites_screen.dart';
 import 'otp_settings_screen.dart';
+import 'pointages_screen.dart';
+import 'conges_screen.dart';
+import 'entreprise_documents_screen.dart';
 import 'login_screen.dart';
 
 class AdminMainScreen extends StatefulWidget {
@@ -30,6 +34,7 @@ class AdminMainScreen extends StatefulWidget {
 
 class _AdminMainScreenState extends State<AdminMainScreen> {
   int _selectedIndex = 0;
+  static const _mobileTabs = [0, 3, 4, 8, 10];
   String? _chatClientId;
   String? _chatClientName;
   String? _chatClientEmail;
@@ -52,6 +57,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     'Modération & Vérification des Évaluations Clients',
     'Audit Système & Journal des Opérations Traçables',
     'Sécurité OTP Admin Principal',
+    'Pointages Membres & Contrôle Anti-VPN',
+    'Congés Membres & Validation RH',
+    'Identité et documents de l\'établissement',
+    'Visiteurs du site web',
   ];
 
   bool _canAccess(int index) {
@@ -78,7 +87,11 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
       11: ['galerie', 'communication'],
       12: ['cms_dynamic', 'communication'],
       13: ['evaluations', 'avis'],
-      14: ['audit'],
+      14: ['audit', 'dashboard'],
+      19: ['audit', 'dashboard'],
+      16: ['missions', 'pointages', 'rh'],
+      17: ['dashboard', 'rh', 'conges', 'membres'],
+      18: ['dashboard', 'devis', 'cms_dynamic'],
     };
 
     final required = permMap[index] ?? [];
@@ -138,6 +151,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         return const CommunicationCmsScreen();
       case 10:
         return ClientChatAdminScreen(
+          key: ValueKey(_chatClientId ?? 'chat-admin'),
           preselectedClientId: _chatClientId,
           preselectedClientName: _chatClientName,
           preselectedClientEmail: _chatClientEmail,
@@ -151,8 +165,16 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         return const EvaluationsScreen();
       case 14:
         return const AuditScreen();
+      case 19:
+        return const VisitesScreen();
       case 15:
         return const OtpSettingsScreen();
+      case 16:
+        return const PointagesScreen();
+      case 17:
+        return const CongesScreen();
+      case 18:
+        return const EntrepriseDocumentsScreen();
       default:
         return const DashboardScreen(onNavigate: _noOpNavigate);
     }
@@ -216,14 +238,17 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                     _titles[_selectedIndex],
+                    maxLines: 1,
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
                   const Text(
-                    'JBF Service SARL — Espace Administration Native RDC',
+                    'JBF Service SARL — Espace Administration',
+                    maxLines: 1,
                     style: TextStyle(fontSize: 11, color: Colors.white70),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -298,7 +323,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   _buildNavItem(1, Icons.people_outline, Icons.people, 'Gestion Utilisateurs'),
                   _buildNavItem(2, Icons.account_tree_outlined, Icons.account_tree, 'Commandes & Projets WBS'),
                   _buildNavItem(3, Icons.engineering_outlined, Icons.engineering, 'Missions & Chantiers'),
+                  _buildNavItem(16, Icons.fingerprint_outlined, Icons.fingerprint, 'Pointages Membres'),
+                  _buildNavItem(17, Icons.beach_access_outlined, Icons.beach_access, 'Congés Membres'),
                   _buildNavItem(4, Icons.request_quote_outlined, Icons.request_quote, 'Devis & Chiffrage Client'),
+                  _buildNavItem(18, Icons.apartment_outlined, Icons.apartment, 'Documents entreprise'),
                   _buildNavItem(5, Icons.handyman_outlined, Icons.handyman, 'Catalogue des Services'),
                   _buildNavItem(6, Icons.folder_shared_outlined, Icons.folder_shared, 'Ressources Membres'),
                   _buildNavItem(7, Icons.assignment_ind_outlined, Icons.assignment_ind, 'Recrutement & CV Déposés'),
@@ -310,6 +338,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   _buildNavItem(12, Icons.tune_outlined, Icons.tune, 'Contenus & Textes CMS'),
                   _buildNavItem(13, Icons.rate_review_outlined, Icons.rate_review, 'Évaluations & Avis'),
                   _buildNavItem(14, Icons.policy_outlined, Icons.policy, 'Audit & Sécurité Système'),
+                  _buildNavItem(19, Icons.insights_outlined, Icons.insights, 'Visiteurs du site'),
                   const Divider(indent: 16, endIndent: 16),
                   _buildNavItem(15, Icons.shield_outlined, Icons.shield, 'Sécurité OTP Direction'),
                 ],
@@ -317,7 +346,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             ),
 
           // Main Screen Body
-          Expanded(child: _buildBody()),
+          Expanded(child: SafeArea(top: false, child: _buildBody())),
         ],
       ),
       // Mobile Drawer if width < 960
@@ -343,7 +372,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   _buildDrawerItem(1, Icons.people, 'Gestion Utilisateurs'),
                   _buildDrawerItem(2, Icons.account_tree, 'Commandes & Projets WBS'),
                   _buildDrawerItem(3, Icons.engineering, 'Missions & Chantiers'),
+                  _buildDrawerItem(16, Icons.fingerprint, 'Pointages Membres'),
+                  _buildDrawerItem(17, Icons.beach_access, 'Congés Membres'),
                   _buildDrawerItem(4, Icons.request_quote, 'Devis & Chiffrage Client'),
+                  _buildDrawerItem(18, Icons.apartment, 'Documents entreprise'),
                   _buildDrawerItem(5, Icons.handyman, 'Catalogue des Services'),
                   _buildDrawerItem(6, Icons.folder_shared, 'Ressources Membres'),
                   _buildDrawerItem(7, Icons.assignment_ind, 'Recrutement & CV Déposés'),
@@ -355,9 +387,28 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   _buildDrawerItem(12, Icons.tune, 'Contenus & Textes CMS'),
                   _buildDrawerItem(13, Icons.rate_review, 'Évaluations & Avis'),
                   _buildDrawerItem(14, Icons.policy, 'Audit & Sécurité'),
+                  _buildDrawerItem(19, Icons.insights, 'Visiteurs du site'),
                   _buildDrawerItem(15, Icons.shield, 'Sécurité OTP Direction'),
                 ],
               ),
+            ),
+      bottomNavigationBar: isDesktop
+          ? null
+          : BottomNavigationBar(
+              type: BottomNavigationBarType.fixed,
+              selectedItemColor: AppConfig.brandPink,
+              unselectedItemColor: Colors.grey.shade600,
+              selectedFontSize: 11,
+              unselectedFontSize: 10,
+              currentIndex: _mobileTabs.contains(_selectedIndex) ? _mobileTabs.indexOf(_selectedIndex) : 0,
+              onTap: (index) => setState(() => _selectedIndex = _mobileTabs[index]),
+              items: const [
+                BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), label: 'Accueil'),
+                BottomNavigationBarItem(icon: Icon(Icons.engineering_outlined), label: 'Missions'),
+                BottomNavigationBarItem(icon: Icon(Icons.request_quote_outlined), label: 'Devis'),
+                BottomNavigationBarItem(icon: Icon(Icons.account_balance_outlined), label: 'Finance'),
+                BottomNavigationBarItem(icon: Icon(Icons.forum_outlined), label: 'Clients'),
+              ],
             ),
     );
   }

@@ -88,6 +88,10 @@
         <span>Factures & Devis Validés</span>
       </a>
       <div class="nav-section-title">Relation Client</div>
+      <a href="contact.html" class="nav-item">
+        <i class="bi bi-chat-dots-fill"></i>
+        <span>Contact</span>
+      </a>
       <a href="service-client.html" class="nav-item">
         <i class="bi bi-headset"></i>
         <span>Service Client & Support</span>
@@ -232,6 +236,27 @@
     if (supabase && (session.id || clientEmail)) {
       try {
         let query = supabase
+          .from('factures')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        const { data, error } = await query;
+        if (!error && Array.isArray(data)) {
+          list = data.filter(d =>
+            (session.id && (d.client_id === session.id)) ||
+            (clientEmail && ((d.email || d.client_email || '').toLowerCase() === clientEmail)) ||
+            (clientCompany && (d.societe || d.client_nom || d.entreprise || '').toLowerCase().includes(clientCompany.toLowerCase())) ||
+            (!d.client_id && !d.email && !d.client_email && !d.societe && !d.client_nom)
+          );
+        }
+      } catch(e) {
+        console.warn('[Supabase factures error]', e);
+      }
+    }
+
+    if (list.length === 0 && supabase && (session.id || clientEmail)) {
+      try {
+        let query = supabase
           .from('demandes_devis')
           .select('*')
           .in('statut', ['valide', 'accepte', 'facture', 'paye'])
@@ -239,14 +264,14 @@
 
         const { data, error } = await query;
         if (!error && Array.isArray(data)) {
-          list = data.filter(d => 
+          list = data.filter(d =>
             (session.id && d.client_id === session.id) ||
             (clientEmail && d.email && d.email.toLowerCase() === clientEmail) ||
             (clientCompany && d.societe && d.societe.toLowerCase().includes(clientCompany.toLowerCase()))
           );
         }
       } catch(e) {
-        console.warn('[Supabase factures error]', e);
+        console.warn('[Supabase devis factures error]', e);
       }
     }
 
@@ -267,9 +292,9 @@
     let nbAttente = 0;
 
     list.forEach(f => {
-      const montant = Number(f.montant_ttc || f.montant_estime || f.montant_ht || f.montant || 0);
+      const montant = Number(f.montant_ttc || f.montant_usd || f.montant_estime || f.montant_ht || f.montant || 0);
       totalFactureUSD += montant;
-      if (f.statut === 'paye' || f.statut === 'valide') {
+      if (f.statut === 'paye' || f.statut === 'payee' || f.statut === 'valide') {
         nbPayees++;
       } else {
         nbAttente++;
@@ -302,12 +327,12 @@
     }
 
     tbody.innerHTML = list.map(f => {
-      const isPaid = f.statut === 'paye' || f.statut === 'valide';
+      const isPaid = f.statut === 'paye' || f.statut === 'payee' || f.statut === 'valide';
       const statusClass = isPaid ? 'valide' : 'en_attente';
       const statusLabel = isPaid ? 'Payé / Reçu Émis' : 'En attente virement';
       const dateStr = f.created_at ? new Date(f.created_at).toLocaleDateString('fr-CD') : 'Récemment';
-      const serviceName = Array.isArray(f.services) ? f.services.join(', ') : (f.service || f.prestation || 'Prestation JBF');
-      const montant = Number(f.montant_ttc || f.montant_estime || f.montant_ht || f.montant || 0);
+      const serviceName = Array.isArray(f.services) ? f.services.join(', ') : (f.service || f.prestation || f.libelle || f.objet || 'Prestation JBF');
+      const montant = Number(f.montant_ttc || f.montant_usd || f.montant_estime || f.montant_ht || f.montant || 0);
 
       return `
         <tr>

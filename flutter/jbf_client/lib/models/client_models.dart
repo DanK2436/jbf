@@ -153,14 +153,18 @@ class ClientFacture {
   });
 
   factory ClientFacture.fromJson(Map<String, dynamic> json) {
+    final rawAmount = json['montant_usd'] ?? json['montant_ttc'] ?? json['montant'] ?? json['montant_ht'] ?? 0;
+    final rawStatut = (json['statut'] ?? 'en_attente').toString();
+    final statut = (rawStatut == 'paye' || rawStatut == 'payee' || rawStatut == 'valide') ? 'payee' : rawStatut;
+    final rawDate = (json['date'] ?? json['date_emission'] ?? json['created_at'] ?? '').toString();
     return ClientFacture(
       id: json['id']?.toString() ?? '',
-      reference: json['reference'] ?? 'FACT-2026-001',
-      libelle: json['libelle'] ?? 'Prestation Sous-traitance',
-      montantUsd: double.tryParse(json['montant_usd']?.toString() ?? '0') ?? 0.0,
-      date: json['date'] ?? '2026-03-01',
-      echeance: json['echeance'] ?? '2026-03-31',
-      statut: json['statut'] ?? 'en_attente',
+      reference: (json['reference'] ?? json['numero_facture'] ?? json['id'] ?? '').toString(),
+      libelle: (json['libelle'] ?? json['objet'] ?? json['description'] ?? json['prestation'] ?? 'Prestation Sous-traitance').toString(),
+      montantUsd: double.tryParse(rawAmount.toString()) ?? 0.0,
+      date: rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate,
+      echeance: (json['echeance'] ?? json['date_echeance'] ?? '').toString(),
+      statut: statut,
     );
   }
 }

@@ -8,6 +8,7 @@ import 'missions_screen.dart';
 import 'factures_screen.dart';
 import 'avis_screen.dart';
 import 'support_screen.dart';
+import 'contact_screen.dart';
 import 'profil_screen.dart';
 import 'login_screen.dart';
 
@@ -29,9 +30,17 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
     'Suivi des Chantiers & Projets',
     'Factures & Devis Validés',
     'Avis & Satisfaction',
+    'Contact, devis et service client',
     'Service Client & Support 24/7',
     'Profil Entreprise & Paramètres du Compte',
   ];
+
+  String _initials(String? value) {
+    final clean = (value ?? '').trim();
+    if (clean.length >= 2) return clean.substring(0, 2).toUpperCase();
+    if (clean.isNotEmpty) return clean.toUpperCase();
+    return 'CL';
+  }
 
   Widget _buildBody() {
     final client = widget.authService.currentUser;
@@ -54,8 +63,14 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
       case 4:
         return AvisScreen(client: client);
       case 5:
-        return SupportScreen(client: client);
+        return ContactScreen(
+          client: client,
+          onOpenService: () => setState(() => _selectedIndex = 6),
+          onOpenDevis: () => setState(() => _selectedIndex = 1),
+        );
       case 6:
+        return SupportScreen(client: client);
+      case 7:
         return ProfilScreen(client: client, authService: widget.authService);
       default:
         return DashboardScreen(
@@ -149,19 +164,26 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
         ),
         actions: [
           // WhatsApp direct assistance button
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppConfig.whatsappGreen,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          if (isDesktop)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppConfig.whatsappGreen,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                onPressed: _openWhatsApp,
+                icon: const Icon(Icons.chat, size: 16),
+                label: const Text('WhatsApp 24/7', style: TextStyle(fontSize: 12)),
               ),
+            )
+          else
+            IconButton(
+              tooltip: 'WhatsApp',
               onPressed: _openWhatsApp,
-              icon: const Icon(Icons.chat, size: 16),
-              label: Text(isDesktop ? 'WhatsApp 24/7' : 'Support', style: const TextStyle(fontSize: 12)),
+              icon: const Icon(Icons.chat, color: Colors.white),
             ),
-          ),
           const SizedBox(width: 8),
 
           // User chip
@@ -170,12 +192,12 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
             child: Row(
               children: [
                 GestureDetector(
-                  onTap: () => setState(() => _selectedIndex = 6),
+                  onTap: () => setState(() => _selectedIndex = 7),
                   child: CircleAvatar(
                     radius: 16,
                     backgroundColor: Colors.white24,
                     child: Text(
-                      client?.companyName.isNotEmpty == true ? client!.companyName.substring(0, 2).toUpperCase() : 'CL',
+                      _initials(client?.companyName),
                       style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -225,12 +247,13 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
                   _buildNavItem(3, Icons.receipt_long_outlined, Icons.receipt_long, 'Factures & Règlements'),
                   const Divider(indent: 16, endIndent: 16),
                   _buildNavItem(4, Icons.star_outline, Icons.star, 'Avis & Évaluations'),
-                  _buildNavItem(5, Icons.support_agent_outlined, Icons.support_agent, 'Service Client 24/7'),
-                  _buildNavItem(6, Icons.apartment_outlined, Icons.apartment, 'Profil & Paramètres'),
+                  _buildNavItem(5, Icons.forum_outlined, Icons.forum, 'Contact'),
+                  _buildNavItem(6, Icons.support_agent_outlined, Icons.support_agent, 'Service Client 24/7'),
+                  _buildNavItem(7, Icons.apartment_outlined, Icons.apartment, 'Profil & Paramètres'),
                 ],
               ),
             ),
-          Expanded(child: _buildBody()),
+          Expanded(child: SafeArea(top: false, child: _buildBody())),
         ],
       ),
       drawer: isDesktop
@@ -246,7 +269,7 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
                     currentAccountPicture: CircleAvatar(
                       backgroundColor: Colors.white,
                       child: Text(
-                        client?.companyName.isNotEmpty == true ? client!.companyName.substring(0, 2).toUpperCase() : 'CL',
+                        _initials(client?.companyName),
                         style: const TextStyle(color: AppConfig.brandPink, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -256,8 +279,9 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
                   _buildDrawerItem(2, Icons.precision_manufacturing, 'Suivi des Chantiers'),
                   _buildDrawerItem(3, Icons.receipt_long, 'Factures & Règlements'),
                   _buildDrawerItem(4, Icons.star, 'Avis & Évaluations'),
-                  _buildDrawerItem(5, Icons.support_agent, 'Service Client 24/7'),
-                  _buildDrawerItem(6, Icons.apartment, 'Profil & Paramètres'),
+                  _buildDrawerItem(5, Icons.forum, 'Contact'),
+                  _buildDrawerItem(6, Icons.support_agent, 'Service Client 24/7'),
+                  _buildDrawerItem(7, Icons.apartment, 'Profil & Paramètres'),
                   const Divider(),
                   ListTile(
                     leading: const Icon(Icons.logout, color: AppConfig.dangerRed),
@@ -270,17 +294,21 @@ class _ClientMainScreenState extends State<ClientMainScreen> {
       bottomNavigationBar: isDesktop
           ? null
           : BottomNavigationBar(
-              currentIndex: _selectedIndex > 4 ? 0 : _selectedIndex,
-              onTap: (idx) => setState(() => _selectedIndex = idx),
+              currentIndex: const [0, 1, 2, 3, 5].contains(_selectedIndex)
+                  ? const [0, 1, 2, 3, 5].indexOf(_selectedIndex)
+                  : 0,
+              onTap: (idx) => setState(() => _selectedIndex = const [0, 1, 2, 3, 5][idx]),
               type: BottomNavigationBarType.fixed,
               selectedItemColor: AppConfig.brandPink,
               unselectedItemColor: Colors.grey.shade600,
+              selectedFontSize: 11,
+              unselectedFontSize: 10,
               items: const [
                 BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Dashboard'),
                 BottomNavigationBarItem(icon: Icon(Icons.description), label: 'Devis'),
                 BottomNavigationBarItem(icon: Icon(Icons.precision_manufacturing), label: 'Chantiers'),
                 BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'Factures'),
-                BottomNavigationBarItem(icon: Icon(Icons.support_agent), label: 'Support'),
+                BottomNavigationBarItem(icon: Icon(Icons.forum), label: 'Contact'),
               ],
             ),
     );

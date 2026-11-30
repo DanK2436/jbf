@@ -991,6 +991,19 @@
     btn.textContent = "Inscription en cours...";
 
     try {
+      const email = document.getElementById('s1_email').value.trim().toLowerCase();
+      if (window.supabase && supabase) {
+        const [{ data: prof }, { data: admin }] = await Promise.all([
+          supabase.from('profiles').select('id').ilike('email', email).limit(1),
+          supabase.from('admin_accounts').select('id').ilike('email', email).limit(1)
+        ]);
+        if ((prof && prof.length) || (admin && admin.length)) {
+          alert('Cette adresse est déjà utilisée par un compte. Connectez-vous.');
+          btn.disabled = false;
+          btn.textContent = "Créer mon compte →";
+          return false;
+        }
+      }
       // Inscription Supabase - envoie automatiquement l'email OTP
       const { data, error } = await supabase.auth.signUp({
         email: email,

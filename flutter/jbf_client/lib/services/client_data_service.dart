@@ -175,7 +175,11 @@ class ClientDataService {
   }
 
   // 4. CHARGEMENT DES FACTURES & PROFORMAS
-  Future<List<ClientFacture>> fetchFactures() async {
+  Future<List<ClientFacture>> fetchFactures({
+    String? clientId,
+    String? email,
+    String? company,
+  }) async {
     try {
       final res = await http.get(
         Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures?select=*&order=created_at.desc'),
@@ -188,7 +192,18 @@ class ClientDataService {
       if (res.statusCode == 200) {
         final List<dynamic> list = jsonDecode(res.body);
         if (list.isNotEmpty) {
-          final items = list.map((json) => ClientFacture.fromJson(json)).toList();
+          final mail = (email ?? '').toLowerCase();
+          final societe = (company ?? '').toLowerCase();
+          final items = list.where((json) {
+            final rowMail = (json['email'] ?? json['client_email'] ?? '').toString().toLowerCase();
+            final rowCompany = (json['societe'] ?? json['client_nom'] ?? json['entreprise'] ?? '').toString().toLowerCase();
+            final rowId = (json['client_id'] ?? '').toString();
+            if (rowMail.isEmpty && rowCompany.isEmpty && rowId.isEmpty) return true;
+            if (clientId != null && clientId.isNotEmpty && rowId == clientId) return true;
+            if (mail.isNotEmpty && rowMail == mail) return true;
+            if (societe.isNotEmpty && rowCompany.contains(societe)) return true;
+            return false;
+          }).map((json) => ClientFacture.fromJson(Map<String, dynamic>.from(json as Map))).toList();
           _cachedFactures = items;
           return items;
         }

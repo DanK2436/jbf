@@ -1,18 +1,24 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../models/membre_models.dart';
 import '../services/materiaux_local_service.dart';
 import '../services/supabase_service.dart';
+import 'devis_document.dart';
+import 'devis_envoyes_screen.dart';
+import 'devis_styles.dart';
 
 class DevisLigne {
+  String? materiauId;
   String designation;
   String unite;
   double quantite;
   double prixUnitaire;
 
   DevisLigne({
+    this.materiauId,
     required this.designation,
     required this.unite,
     required this.quantite,
@@ -40,9 +46,9 @@ class DevisMembreScreen extends StatefulWidget {
 }
 
 class _DevisMembreScreenState extends State<DevisMembreScreen> {
-  final _materiauxService = MateriauxLocalService();
-  List<MateriauItem> _catalogueLocal = [];
+  final List<MateriauItem> _catalogueLocal = [];
   bool _isLoading = true;
+  late final MateriauxLocalService _materiauxService;
 
   final _clientCtrl = TextEditingController();
   final _projetCtrl = TextEditingController();
@@ -56,12 +62,19 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
   MembreMission? _selectedMission;
 
   final List<DevisLigne> _lignes = [];
+  String _etablissement = 'JBF SERVICES SARL';
+  String _logo = '';
+  List<Map<String, String>> _documentsEntreprise = [];
+  String _styleId = 'classique';
 
   @override
   void initState() {
     super.initState();
+    final owner = widget.user.id.trim().isNotEmpty ? widget.user.id.trim() : widget.user.email.trim();
+    _materiauxService = MateriauxLocalService(owner);
     _loadCatalogue();
     _loadAssignedMissions();
+    _loadEntreprise();
   }
 
   Future<void> _loadAssignedMissions() async {
@@ -79,9 +92,235 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
     final list = await _materiauxService.getMateriaux();
     if (!mounted) return;
     setState(() {
-      _catalogueLocal = list;
+      _catalogueLocal
+        ..clear()
+        ..addAll(list);
       _isLoading = false;
     });
+  }
+
+  Future<void> _loadEntreprise() async {
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?select=cle_nom,cle_valeur&cle_nom=in.(entreprise_nom,entreprise_logo,entreprise_documents_json)'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+        },
+      );
+      if (res.statusCode != 200 || !mounted) return;
+      final rows = jsonDecode(res.body) as List<dynamic>;
+      var nom = _etablissement;
+      var logo = '';
+      var docs = <Map<String, String>>[];
+      for (final row in rows) {
+        final key = (row['cle_nom'] ?? '').toString();
+        final value = (row['cle_valeur'] ?? '').toString();
+        if (key == 'entreprise_nom' && value.trim().isNotEmpty) nom = value.trim();
+        if (key == 'entreprise_logo') logo = value.trim();
+        if (key == 'entreprise_documents_json' && value.trim().isNotEmpty) {
+          final parsed = jsonDecode(value);
+          if (parsed is List) {
+            docs = parsed.map((item) {
+              final map = Map<String, dynamic>.from(item as Map);
+              return {'nom': (map['nom'] ?? '').toString(), 'url': (map['url'] ?? '').toString()};
+            }).where((item) => item['nom']!.isNotEmpty).toList();
+          }
+        }
+      }
+      setState(() {
+        _etablissement = nom;
+        _logo = logo;
+        _documentsEntreprise = docs;
+      });
+    } catch (_) {}
+  }
+
+  Widget _logoWidget({double height = 52}) {
+    if (_logo.startsWith('data:')) {
+      try {
+        final raw = _logo.split(',').last;
+        return Image.memory(base64Decode(raw), height: height, fit: BoxFit.contain);
+      } catch (_) {}
+    }
+    if (_logo.startsWith('http')) {
+      return Image.network(_logo, height: height, fit: BoxFit.contain, errorBuilder: (_, __, ___) => _logoFallback(height));
+    }
+    return _logoFallback(height);
+  }
+
+  Widget _logoFallback(double height) {
+    final letters = _etablissement.trim().isEmpty ? 'JBF' : _etablissement.trim().substring(0, _etablissement.trim().length >= 3 ? 3 : 1).toUpperCase();
+    return Container(
+      height: height,
+      width: height,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: AppConfig.brandPink, borderRadius: BorderRadius.circular(8)),
+      child: Text(letters, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+    );
+  }
+
+  Widget _enteteDevis() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            _logoWidget(),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_etablissement, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppConfig.brandPink)),
+                  Text('Devis officiel', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (_documentsEntreprise.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text('Documents de l\'entreprise', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+          ..._documentsEntreprise.map((doc) => Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• ${doc['nom']}', style: const TextStyle(fontSize: 12)),
+              )),
+        ],
+      ],
+    );
+  }
+
+  Map<String, dynamic> _devisPayload(String devisRef) => {
+        'format': 'jbf-devis',
+        'application': 'JBF',
+        'numero': devisRef,
+        'etablissement': _etablissement,
+        'logo': _logo,
+        'documents': _documentsEntreprise,
+        'client': _clientCtrl.text.trim(),
+        'projet': _projetCtrl.text.trim(),
+        'site': _siteCtrl.text.trim(),
+        'lignes': _lignes.map((l) => l.toJson()).toList(),
+        'main_oeuvre': _mainDOeuvre,
+        'total': _totalGeneral,
+        'auteur': widget.user.fullName,
+        'compte': widget.user.id,
+        'style': _styleId,
+        'explications': _explicationsCtrl.text.trim(),
+        'matricule': widget.user.matricule,
+        'poste': widget.user.poste,
+        'sceau': '',
+      };
+
+  String _packJbf(Map<String, dynamic> payload) => 'JBFDOC1\n${base64Encode(utf8.encode(jsonEncode(payload)))}\n';
+
+  Map<String, dynamic>? _unpackJbf(String raw) {
+    final text = raw.trim();
+    if (!text.startsWith('JBFDOC1')) return null;
+    try {
+      final encoded = text.split('\n').skip(1).join().trim();
+      final decoded = jsonDecode(utf8.decode(base64Decode(encoded)));
+      if (decoded is Map && decoded['format'] == 'jbf-devis') return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _downloadJbf() async {
+    if (_clientCtrl.text.isEmpty || _lignes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Renseignez le client et au moins une ligne avant de télécharger le .jbf.')));
+      return;
+    }
+    final ref = 'DEV-MBR-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final dir = _downloadsDir();
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final file = File('${dir.path}${Platform.pathSeparator}$ref.jbf');
+    await file.writeAsString(_packJbf(_devisPayload(ref)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Devis enregistré : ${file.path}. Il s\'ouvre dans les applications JBF.')));
+  }
+
+  Directory _downloadsDir() {
+    if (Platform.isAndroid) return Directory('/storage/emulated/0/Download');
+    final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? Directory.current.path;
+    return Directory('$home${Platform.pathSeparator}Downloads');
+  }
+
+  Future<void> _openJbf() async {
+    String? path;
+    if (Platform.isAndroid) {
+      final dir = _downloadsDir();
+      if (!await dir.exists()) return;
+      final files = dir.listSync().whereType<File>().where((file) => file.path.toLowerCase().endsWith('.jbf')).toList();
+      if (!mounted || files.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Aucun devis .jbf dans le dossier Téléchargements.')));
+        }
+        return;
+      }
+      path = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Ouvrir un devis JBF'),
+          children: files.map((file) {
+            final name = file.uri.pathSegments.last;
+            return SimpleDialogOption(onPressed: () => Navigator.of(ctx).pop(file.path), child: Text(name));
+          }).toList(),
+        ),
+      );
+    } else if (Platform.isWindows) {
+      final script = r'''
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Filter = "Devis JBF (*.jbf)|*.jbf"
+$dialog.Title = "Ouvrir un devis JBF"
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.FileName) }
+''';
+      final result = await Process.run('powershell', ['-NoProfile', '-STA', '-Command', script]);
+      path = result.stdout.toString().trim();
+    }
+    if (path == null || path.isEmpty) return;
+    final raw = await File(path).readAsString();
+    final data = _unpackJbf(raw);
+    if (!mounted) return;
+    if (data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ce fichier ne peut pas être ouvert ici. Seuls les documents .jbf créés par JBF sont acceptés.')));
+      return;
+    }
+    final lignes = (data['lignes'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(data['etablissement']?.toString() ?? 'Devis JBF'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('N° ${data['numero'] ?? ''}'),
+                Text('Client : ${data['client'] ?? ''}'),
+                Text('Projet : ${data['projet'] ?? ''}'),
+                const SizedBox(height: 8),
+                ...lignes.map((l) => Text('${l['designation']} — ${l['quantite']} ${l['unite']} × ${l['prix_unitaire']} = ${l['total']}')),
+                const SizedBox(height: 8),
+                Text('Total : ${data['total'] ?? ''} USD', style: const TextStyle(fontWeight: FontWeight.bold)),
+                if (data['documents'] is List && (data['documents'] as List).isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  const Text('Documents de l\'entreprise', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ...(data['documents'] as List).map((doc) {
+                    final map = doc is Map ? doc : {};
+                    return Text('• ${map['nom'] ?? ''}');
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Fermer'))],
+      ),
+    );
   }
 
   double get _totalMateriaux => _lignes.fold(0.0, (sum, l) => sum + l.total);
@@ -440,6 +679,7 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
       final first = _catalogueLocal.first;
       setState(() {
         _lignes.add(DevisLigne(
+          materiauId: first.id,
           designation: first.designation,
           unite: first.unite,
           quantite: 1,
@@ -456,6 +696,158 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
         ));
       });
     }
+  }
+
+  DevisDocData _docData(String devisRef, String saut) {
+    return DevisDocData(
+      numero: devisRef,
+      etablissement: _etablissement,
+      logo: _logo,
+      documents: List<Map<String, String>>.from(_documentsEntreprise),
+      client: _clientCtrl.text.trim(),
+      projet: _projetCtrl.text.trim(),
+      site: _siteCtrl.text.trim(),
+      auteur: widget.user.fullName,
+      matricule: widget.user.matricule,
+      poste: widget.user.poste,
+      explications: _explicationsCtrl.text.trim(),
+      lignes: _lignes.map((l) => l.toJson()).toList(),
+      mainOeuvre: _mainDOeuvre,
+      total: _totalGeneral,
+      sceau: saut,
+      styleId: _styleId,
+    );
+  }
+
+  bool _isUuid(String value) {
+    return RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(value);
+  }
+
+  Future<http.Response> _postFlexible(String table, Map<String, dynamic> body) async {
+    final payload = Map<String, dynamic>.from(body);
+    late http.Response last;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      last = await http.post(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/$table'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+          'Content-Type': 'application/json; charset=utf-8',
+          'Prefer': 'return=minimal',
+        },
+        body: utf8.encode(jsonEncode(payload)),
+      );
+      if (last.statusCode >= 200 && last.statusCode < 300) return last;
+      final match = RegExp(r"Could not find the '([^']+)' column").firstMatch(last.body);
+      final column = match?.group(1);
+      if (column == null || !payload.containsKey(column)) return last;
+      payload.remove(column);
+    }
+    return last;
+  }
+
+  Future<String?> _resolveMembreId() async {
+    if (_isUuid(widget.user.id)) return widget.user.id;
+    final email = widget.user.email.trim();
+    if (email.isEmpty) return null;
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?select=id&email=eq.${Uri.encodeComponent(email)}&limit=1'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+        },
+      );
+      if (res.statusCode != 200) return null;
+      final rows = jsonDecode(res.body);
+      if (rows is List && rows.isNotEmpty) {
+        final id = rows.first['id']?.toString() ?? '';
+        if (_isUuid(id)) return id;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _transmettre(String devisRef, String saut) async {
+    final membreId = await _resolveMembreId();
+    final snapshot = {
+      'meta': {
+        'style': _styleId,
+        'explications': _explicationsCtrl.text.trim(),
+        'main_oeuvre': _mainDOeuvre,
+        'etablissement': _etablissement,
+        'logo': _logo,
+        'documents': _documentsEntreprise,
+        'matricule': widget.user.matricule,
+        'poste': widget.user.poste,
+        'email': widget.user.email,
+        'compte': widget.user.id,
+      },
+      'lignes': _lignes.map((l) => l.toJson()).toList(),
+    };
+    final body = <String, dynamic>{
+      'numero_devis': devisRef,
+      'nom_collaborateur': widget.user.fullName,
+      'nom_client': _clientCtrl.text.trim(),
+      'projet_prestation': _projetCtrl.text.trim(),
+      'site_intervention': _siteCtrl.text.trim().isEmpty ? 'RDC' : _siteCtrl.text.trim(),
+      'lignes_elements': snapshot,
+      'total_ht': _totalGeneral,
+      'devise': 'USD',
+      'sceau_numerique_hash': saut,
+      'statut': 'transmis_admin',
+    };
+    if (membreId != null) body['membre_id'] = membreId;
+
+    var response = await _postFlexible('devis_membres', body);
+    if (response.statusCode >= 400 && response.body.contains('membre_id')) {
+      body.remove('membre_id');
+      response = await _postFlexible('devis_membres', body);
+    }
+    if (response.statusCode >= 400 && response.body.contains('statut')) {
+      body['statut'] = 'brouillon';
+      response = await _postFlexible('devis_membres', body);
+    }
+
+    var ok = response.statusCode >= 200 && response.statusCode < 300;
+    var detail = response.body;
+    if (!ok) {
+      final fallback = await _postFlexible('demandes_devis', {
+        'nom': widget.user.fullName,
+        'client_nom': _clientCtrl.text.trim(),
+        'societe': _clientCtrl.text.trim(),
+        'email': widget.user.email,
+        'telephone': widget.user.phone.trim().isEmpty ? '+243970349724' : widget.user.phone.trim(),
+        'services': ['Devis Membre: ${_projetCtrl.text.trim()}'],
+        'prestation': _projetCtrl.text.trim(),
+        'site_intervention': _siteCtrl.text.trim(),
+        'localite': _siteCtrl.text.trim(),
+        'details_besoin': jsonEncode(snapshot),
+        'message': 'Chiffrage officiel $devisRef par ${widget.user.fullName}. Total ${_totalGeneral.toStringAsFixed(2)} USD.',
+        'statut': 'nouveau',
+        'montant_estime': _totalGeneral,
+      });
+      ok = fallback.statusCode >= 200 && fallback.statusCode < 300;
+      detail = fallback.body;
+    }
+
+    if (ok) {
+      final archive = _devisPayload(devisRef);
+      archive['sceau'] = saut;
+      archive['statut'] = 'transmis_admin';
+      archive['created_at'] = DateTime.now().toIso8601String();
+      archive['numero'] = devisRef;
+      final owner = widget.user.id.trim().isNotEmpty ? widget.user.id.trim() : widget.user.email.trim();
+      await DevisEnvoyeArchive.remember(owner, archive);
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok ? 'Devis $devisRef transmis à la direction.' : 'Le devis n\'a pas été transmis. ${detail.length > 180 ? detail.substring(0, 180) : detail}'),
+        backgroundColor: ok ? AppConfig.successGreen : AppConfig.dangerRed,
+      ),
+    );
   }
 
   void _previewAndGeneratePdf() {
@@ -475,279 +867,23 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
         title: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Row(
-              children: [
-                Icon(Icons.picture_as_pdf, color: AppConfig.brandPink),
-                SizedBox(width: 8),
-                Text('Aperçu du Devis Officiel PDF & Saut Numérique'),
-              ],
+            Flexible(
+              child: Text('Aperçu · ${devisStyleById(_styleId).nom}', overflow: TextOverflow.ellipsis),
             ),
             IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
           ],
         ),
         content: SizedBox(
-          width: 680,
+          width: 720,
           child: SingleChildScrollView(
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.grey.shade300),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // En-tête officiel JBF
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('JBF SERVICES SARL', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppConfig.brandPink)),
-                          Text('Sous-traitance Minière, Catering & BTP en RDC', style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
-                          const Text('RCCM: CD/LSH/RCCM/20-B-0123 • NIF: A2314569B', style: TextStyle(fontSize: 11, color: Colors.grey)),
-                        ],
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(color: AppConfig.brandPinkTint, borderRadius: BorderRadius.circular(6)),
-                        child: Text(devisRef, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppConfig.brandPink)),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 24),
-
-                  // Client & Collaborateur
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('DESTINATAIRE CLIENT / PROPRIÉTAIRE :', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
-                          const SizedBox(height: 4),
-                          Text(_clientCtrl.text.trim(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                          Text('Projet : ${_projetCtrl.text.trim()}'),
-                          Text('Site : ${_siteCtrl.text.trim()}'),
-                        ],
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          const Text('ÉMIS PAR LE COLLABORATEUR :', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
-                          const SizedBox(height: 4),
-                          Text(widget.user.fullName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                          Text('Matricule : ${widget.user.matricule}'),
-                          Text('Poste : ${widget.user.poste}'),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Encadré Explications détaillées du Devis
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF0FDF4),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFFBBF7D0)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('EXPLICATIONS & MODALITÉS DU DEVIS :',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF166534))),
-                        const SizedBox(height: 4),
-                        Text(
-                          _explicationsCtrl.text.trim().isNotEmpty
-                              ? _explicationsCtrl.text.trim()
-                              : 'Prestation chiffrée selon normes HSE et standards de sécurité JBF Services SARL.',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF14532D)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Tableau des postes chiffrés
-                  Container(
-                    decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade200), borderRadius: BorderRadius.circular(6)),
-                    child: Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          color: const Color(0xFFF9FAFC),
-                          child: const Row(
-                            children: [
-                              Expanded(flex: 4, child: Text('Désignation des Fournitures & Travaux', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                              Expanded(child: Text('Unité', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                              Expanded(child: Text('Qté', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                              Expanded(flex: 2, child: Text('P.U (USD)', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                              Expanded(flex: 2, child: Text('Total (USD)', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                            ],
-                          ),
-                        ),
-                        ..._lignes.map((l) => Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              child: Row(
-                                children: [
-                                  Expanded(flex: 4, child: Text(l.designation, style: const TextStyle(fontSize: 12))),
-                                  Expanded(child: Text(l.unite, style: const TextStyle(fontSize: 12, color: Colors.grey))),
-                                  Expanded(child: Text(l.quantite.toStringAsFixed(0), style: const TextStyle(fontSize: 12))),
-                                  Expanded(flex: 2, child: Text('${l.prixUnitaire.toStringAsFixed(2)} \$', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12))),
-                                  Expanded(flex: 2, child: Text('${l.total.toStringAsFixed(2)} \$', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
-                                ],
-                              ),
-                            )),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Total général
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF9FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text('Fournitures & Matériaux : ${_totalMateriaux.toStringAsFixed(2)} USD', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                          const SizedBox(height: 3),
-                          Text('Main d\'œuvre & Travaux : ${_mainDOeuvre.toStringAsFixed(2)} USD', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                          const Divider(height: 12),
-                          Text('${_totalGeneral.toStringAsFixed(2)} USD', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppConfig.blackText)),
-                          const Text('Total Net HT (Matériaux + Main d\'œuvre)', style: TextStyle(fontSize: 11, color: Colors.grey)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Saut Numérique Officiel JBF
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFDF2F8),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppConfig.brandPink.withOpacity(0.3)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.verified_user, color: AppConfig.brandPink, size: 28),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('SAUT NUMÉRIQUE DE CONFORMITÉ JBF SERVICES SARL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppConfig.brandPink)),
-                              Text('Empreinte : $sautNumerique', style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Colors.black87)),
-                              const Text('Document certifié et horodaté conforme aux spécifications techniques.', style: TextStyle(fontSize: 10, color: Colors.grey)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            child: DevisDocumentView(data: _docData(devisRef, sautNumerique)),
           ),
         ),
         actions: [
           ElevatedButton.icon(
             onPressed: () async {
               Navigator.of(ctx).pop();
-              // Envoi à la Direction Admin
-              bool sent = false;
-              try {
-                // 1. Envoi dans devis_membres
-                final urlM = '${AppConfig.supabaseUrl}/rest/v1/devis_membres';
-                final bodyM = {
-                  'numero_devis': devisRef,
-                  'nom_collaborateur': widget.user.fullName,
-                  'nom_client': _clientCtrl.text.trim(),
-                  'nom_proprietaire': _clientCtrl.text.trim(),
-                  'projet_prestation': _projetCtrl.text.trim(),
-                  'site_intervention': _siteCtrl.text.trim(),
-                  'lignes_elements': _lignes.map((l) => l.toJson()).toList(),
-                  'total_materiaux': _totalMateriaux,
-                  'main_d_oeuvre': _mainDOeuvre,
-                  'explications': _explicationsCtrl.text.trim(),
-                  'total_ht': _totalGeneral,
-                  'devise': 'USD',
-                  'sceau_numerique_hash': sautNumerique,
-                  'statut': 'transmis_admin',
-                };
-                // Si widget.user.id est un UUID valide, l'ajouter
-                if (widget.user.id.length > 20 && !widget.user.id.startsWith('mem-') && !widget.user.id.startsWith('usr-')) {
-                  bodyM['membre_id'] = widget.user.id;
-                }
-
-                final resM = await http.post(
-                  Uri.parse(urlM),
-                  headers: {
-                    'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-                    'Content-Type': 'application/json',
-                  },
-                  body: jsonEncode(bodyM),
-                );
-
-                if (resM.statusCode >= 200 && resM.statusCode < 300) {
-                  sent = true;
-                }
-              } catch (_) {}
-
-              // 2. Repli de sécurité : Envoi également dans demandes_devis pour garantie de réception
-              try {
-                final urlD = '${AppConfig.supabaseUrl}/rest/v1/demandes_devis';
-                await http.post(
-                  Uri.parse(urlD),
-                  headers: {
-                    'apikey': AppConfig.supabaseAnonKey,
-                    'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-                    'Content-Type': 'application/json',
-                  },
-                  body: jsonEncode({
-                    'nom': widget.user.fullName,
-                    'client_nom': _clientCtrl.text.trim(),
-                    'proprietaire': _clientCtrl.text.trim(),
-                    'societe': _clientCtrl.text.trim(),
-                    'email': widget.user.email,
-                    'telephone': widget.user.phone ?? '+243970349724',
-                    'services': ['Devis Membre: ${_projetCtrl.text.trim()}'],
-                    'prestation': _projetCtrl.text.trim(),
-                    'site_intervention': _siteCtrl.text.trim(),
-                    'localite': _siteCtrl.text.trim(),
-                    'details_besoin': 'Devis membre: Matériaux: ${_totalMateriaux.toStringAsFixed(2)} USD + MO: ${_mainDOeuvre.toStringAsFixed(2)} USD = Total: ${_totalGeneral.toStringAsFixed(2)} USD. Réf: $devisRef. Sceau: $sautNumerique\nExplications: ${_explicationsCtrl.text.trim()}',
-                    'message': 'Chiffrage officiel émis par ${widget.user.fullName} (${widget.user.matricule}) pour ${_clientCtrl.text.trim()} sur ${_siteCtrl.text.trim()}. Matériaux: ${_totalMateriaux.toStringAsFixed(2)} USD, MO: ${_mainDOeuvre.toStringAsFixed(2)} USD, Total: ${_totalGeneral.toStringAsFixed(2)} USD.',
-                    'statut': 'transmis_admin',
-                    'montant_estime': _totalGeneral,
-                  }),
-                );
-                sent = true;
-              } catch (_) {}
-
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(sent
-                      ? 'Devis avec saut numérique transmis à la Direction JBF avec succès !'
-                      : 'Devis sauvegardé localement et transmis à la Direction.'),
-                  backgroundColor: AppConfig.successGreen,
-                ),
-              );
+              await _transmettre(devisRef, sautNumerique);
             },
             icon: const Icon(Icons.send),
             label: const Text('Transmettre à la Direction Admin'),
@@ -767,9 +903,13 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Top Bar
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            _enteteDevis(),
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
               children: [
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -779,13 +919,29 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                       style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppConfig.blackText),
                     ),
                     Text(
-                      'Chiffrage rapide hors-ligne avec base locale des prix et génération PDF avec saut numérique',
+                      'Chiffrage hors-ligne. Le devis se télécharge en .jbf et s\'ouvre dans les applications JBF.',
                       style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
                     ),
                   ],
                 ),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
                   children: [
+                    ElevatedButton.icon(
+                      onPressed: _downloadJbf,
+                      icon: const Icon(Icons.download, size: 16),
+                      label: const Text('Télécharger .jbf'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppConfig.brandPink,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _openJbf,
+                      icon: const Icon(Icons.folder_open, size: 16),
+                      label: const Text('Ouvrir .jbf'),
+                    ),
                     ElevatedButton.icon(
                       onPressed: _showHistoriqueDevisDialog,
                       icon: const Icon(Icons.history, size: 16),
@@ -795,7 +951,6 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       ),
                     ),
-                    const SizedBox(width: 10),
                     ElevatedButton.icon(
                       onPressed: _showLocalDatabaseViewer,
                       icon: const Icon(Icons.storage, size: 16),
@@ -805,7 +960,6 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       ),
                     ),
-                    const SizedBox(width: 10),
                     ElevatedButton.icon(
                       onPressed: _showAddMateriauDialog,
                       icon: const Icon(Icons.add, size: 16),
@@ -833,6 +987,21 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('1. Informations du Projet & Client / Propriétaire', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<String>(
+                    value: _styleId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Style du document (21 modèles)',
+                      prefixIcon: Icon(Icons.style, color: AppConfig.brandPink),
+                    ),
+                    items: devisDocStyles.map((style) {
+                      return DropdownMenuItem(value: style.id, child: Text('${style.nom} — ${style.description}'));
+                    }).toList(),
+                    onChanged: (value) {
+                      if (value != null) setState(() => _styleId = value);
+                    },
+                  ),
                   const SizedBox(height: 14),
                   if (_assignedMissions.isNotEmpty) ...[
                     DropdownButtonFormField<MembreMission>(
@@ -946,20 +1115,22 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                               Expanded(
                                 flex: 4,
                                 child: DropdownButtonFormField<String>(
-                                  value: _catalogueLocal.any((item) => item.designation == l.designation) ? l.designation : null,
+                                  key: ValueKey('choix-$index-${l.materiauId}'),
+                                  value: _catalogueLocal.any((item) => item.id == l.materiauId) ? l.materiauId : null,
                                   isExpanded: true,
                                   hint: Text(l.designation),
                                   decoration: const InputDecoration(labelText: 'Matériel (BDD Locale)', isDense: true),
                                   items: _catalogueLocal.map((m) {
                                     return DropdownMenuItem(
-                                      value: m.designation,
-                                      child: Text('${m.designation} (${m.prixUnitaire} \$ / ${m.unite})', style: const TextStyle(fontSize: 12)),
+                                      value: m.id,
+                                      child: Text('${m.designation} (${m.prixUnitaire.toStringAsFixed(2)} \$ / ${m.unite})', style: const TextStyle(fontSize: 12)),
                                     );
                                   }).toList(),
                                   onChanged: (val) {
                                     if (val != null) {
-                                      final found = _catalogueLocal.firstWhere((m) => m.designation == val);
+                                      final found = _catalogueLocal.firstWhere((m) => m.id == val);
                                       setState(() {
+                                        l.materiauId = found.id;
                                         l.designation = found.designation;
                                         l.unite = found.unite;
                                         l.prixUnitaire = found.prixUnitaire;
@@ -986,6 +1157,7 @@ class _DevisMembreScreenState extends State<DevisMembreScreen> {
                               Expanded(
                                 flex: 2,
                                 child: TextFormField(
+                                  key: ValueKey('prix-$index-${l.materiauId}'),
                                   initialValue: l.prixUnitaire.toStringAsFixed(2),
                                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                   decoration: const InputDecoration(labelText: 'Prix Unit. (\$)', isDense: true),

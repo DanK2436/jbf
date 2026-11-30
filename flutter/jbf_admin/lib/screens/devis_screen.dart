@@ -364,19 +364,23 @@ class _DevisScreenState extends State<DevisScreen> with SingleTickerProviderStat
       ),
     );
 
-    // 3. Ouvrir directement la conversation dans ClientChatAdminScreen
+    // 3. Ouvrir directement la conversation avec la personne qui a demandé le devis
+    final chatId = d.email.trim().isNotEmpty ? d.email.trim().toLowerCase() : d.id;
+    final chatCompany = d.societe.trim().isNotEmpty
+        ? d.societe.trim()
+        : (d.nom.trim().isNotEmpty ? d.nom.trim() : 'Client');
     if (widget.onNavigateToChat != null) {
-      widget.onNavigateToChat!(d.id, d.nom, d.email, d.societe);
+      widget.onNavigateToChat!(chatId, d.nom, d.email.trim().toLowerCase(), chatCompany);
     } else {
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => Scaffold(
-            appBar: AppBar(title: Text('Chat avec ${d.societe.isNotEmpty ? d.societe : d.nom}')),
+            appBar: AppBar(title: Text('Chat avec $chatCompany')),
             body: ClientChatAdminScreen(
-              preselectedClientId: d.id,
+              preselectedClientId: chatId,
               preselectedClientName: d.nom,
-              preselectedClientEmail: d.email,
-              preselectedCompany: d.societe,
+              preselectedClientEmail: d.email.trim().toLowerCase(),
+              preselectedCompany: chatCompany,
             ),
           ),
         ),

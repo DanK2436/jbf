@@ -89,16 +89,17 @@ class _CongesScreenState extends State<CongesScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Validation des Congés & Absences RH (BDD)',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                    Text('Données réelles de la table demandes_conges Supabase',
-                        style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
-                  ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Validation des Congés & Absences RH',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      Text('Table demandes_conges — mêmes demandes que l\'app membre',
+                          style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                    ],
+                  ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.refresh, color: AppConfig.brandPink),
@@ -122,61 +123,83 @@ class _CongesScreenState extends State<CongesScreen> {
                           margin: const EdgeInsets.only(bottom: 12),
                           child: Padding(
                             padding: const EdgeInsets.all(16.0),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final body = Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        Text(c.agentNom, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                                        StatBadge(label: c.statut.toUpperCase(), status: c.statut),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Type : ${c.typeConge} • ${c.nombreJours} jours ouvrés',
+                                      style: TextStyle(color: Colors.grey.shade800, fontWeight: FontWeight.w600, fontSize: 13),
+                                    ),
+                                    Text('Période : Du ${c.dateDebut.day}/${c.dateDebut.month} au ${c.dateFin.day}/${c.dateFin.month}/${c.dateFin.year}',
+                                        style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                                    const SizedBox(height: 6),
+                                    Text('Motif : ${c.motif}', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                                    if (c.commentaireAdmin.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text('Réponse DRH : ${c.commentaireAdmin}',
+                                          style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 12, color: AppConfig.brandPinkDark)),
+                                    ],
+                                  ],
+                                );
+                                final buttons = isPending
+                                    ? Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          ElevatedButton.icon(
+                                            icon: const Icon(Icons.check, size: 16),
+                                            label: const Text('Approuver'),
+                                            style: ElevatedButton.styleFrom(backgroundColor: AppConfig.successGreen),
+                                            onPressed: () => _showDecisionDialog(c, true),
+                                          ),
+                                          OutlinedButton.icon(
+                                            icon: const Icon(Icons.close, size: 16, color: AppConfig.dangerRed),
+                                            label: const Text('Refuser', style: TextStyle(color: AppConfig.dangerRed)),
+                                            style: OutlinedButton.styleFrom(side: const BorderSide(color: AppConfig.dangerRed)),
+                                            onPressed: () => _showDecisionDialog(c, false),
+                                          ),
+                                        ],
+                                      )
+                                    : const SizedBox.shrink();
+                                final avatar = CircleAvatar(
                                   radius: 24,
                                   backgroundColor: isPending ? const Color(0xFFFEF3C7) : const Color(0xFFD1FAE5),
                                   child: Icon(
                                     Icons.beach_access,
                                     color: isPending ? const Color(0xFFB45309) : const Color(0xFF047857),
                                   ),
-                                ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: Column(
+                                );
+                                if (constraints.maxWidth < 640) {
+                                  return Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Row(
-                                        children: [
-                                          Text(c.agentNom, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                                          const SizedBox(width: 10),
-                                          StatBadge(label: c.statut.toUpperCase(), status: c.statut),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Type : ${c.typeConge} • ${c.nombreJours} jours ouvrés',
-                                        style: TextStyle(color: Colors.grey.shade800, fontWeight: FontWeight.w600, fontSize: 13),
-                                      ),
-                                      Text('Période : Du ${c.dateDebut.day}/${c.dateDebut.month} au ${c.dateFin.day}/${c.dateFin.month}/${c.dateFin.year}',
-                                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
-                                      const SizedBox(height: 6),
-                                      Text('Motif : ${c.motif}', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
-                                      if (c.commentaireAdmin.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text('Réponse DRH : ${c.commentaireAdmin}',
-                                            style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 12, color: AppConfig.brandPinkDark)),
-                                      ],
+                                      Row(children: [avatar, const SizedBox(width: 12), Expanded(child: body)]),
+                                      if (isPending) ...[const SizedBox(height: 12), buttons],
                                     ],
-                                  ),
-                                ),
-                                if (isPending) ...[
-                                  ElevatedButton.icon(
-                                    icon: const Icon(Icons.check, size: 16),
-                                    label: const Text('Approuver'),
-                                    style: ElevatedButton.styleFrom(backgroundColor: AppConfig.successGreen),
-                                    onPressed: () => _showDecisionDialog(c, true),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  OutlinedButton.icon(
-                                    icon: const Icon(Icons.close, size: 16, color: AppConfig.dangerRed),
-                                    label: const Text('Refuser', style: TextStyle(color: AppConfig.dangerRed)),
-                                    style: OutlinedButton.styleFrom(side: const BorderSide(color: AppConfig.dangerRed)),
-                                    onPressed: () => _showDecisionDialog(c, false),
-                                  ),
-                                ],
-                              ],
+                                  );
+                                }
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    avatar,
+                                    const SizedBox(width: 16),
+                                    Expanded(child: body),
+                                    if (isPending) buttons,
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         );

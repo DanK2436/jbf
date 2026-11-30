@@ -551,7 +551,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
                   statut: 'en_cours',
                 );
 
-                final success = await _supabase.createMission(newMission);
+                final error = await _supabase.createMission(newMission);
 
                 // Notifier le chef d'équipe via le chat membre
                 if (chefId != null) {
@@ -580,10 +580,10 @@ class _MissionsScreenState extends State<MissionsScreen> {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text(success
-                          ? 'Mission créée et transmise au Chef d\'équipe $chefNom avec succès !'
-                          : 'Ordre de mission enregistré dans la base Supabase.'),
-                      backgroundColor: AppConfig.successGreen,
+                      content: Text(error == null
+                          ? 'Mission créée et transmise au Chef d\'équipe $chefNom.'
+                          : 'La mission n\'a pas été enregistrée. $error'),
+                      backgroundColor: error == null ? AppConfig.successGreen : AppConfig.dangerRed,
                     ),
                   );
                 }

@@ -37,8 +37,26 @@
   let isVisible = true;
   let animFrameId = null;
 
+  function stopHero3D() {
+    window.JBF_DISABLE_HERO_3D = true;
+    if (animFrameId) cancelAnimationFrame(animFrameId);
+    animFrameId = null;
+    isVisible = false;
+    if (renderer) {
+      renderer.dispose();
+      renderer = null;
+    }
+    const nodes = document.querySelectorAll('#hero3DCanvas, .hero-3d-canvas');
+    nodes.forEach((node) => {
+      node.style.display = 'none';
+      node.remove();
+    });
+  }
+  window.jbfStopHero3D = stopHero3D;
+
   // Initialisation de la scène
   function init3D() {
+    if (window.JBF_DISABLE_HERO_3D) return;
     const width = heroSection.clientWidth || window.innerWidth;
     const height = heroSection.clientHeight || window.innerHeight;
 
@@ -238,7 +256,13 @@
 
   // Boucle d'animation 60 FPS
   function animate() {
+    if (window.JBF_DISABLE_HERO_3D) {
+      if (animFrameId) cancelAnimationFrame(animFrameId);
+      animFrameId = null;
+      return;
+    }
     animFrameId = requestAnimationFrame(animate);
+    window._hero3DAnimationId = animFrameId;
 
     if (!isVisible) return; // Économie de batterie & processeur
 

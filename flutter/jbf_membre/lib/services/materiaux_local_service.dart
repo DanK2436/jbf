@@ -34,7 +34,14 @@ class MateriauItem {
 }
 
 class MateriauxLocalService {
-  static const String _storageKey = 'jbf_membre_materiaux_catalog_v1';
+  final String ownerId;
+
+  MateriauxLocalService(this.ownerId);
+
+  String get _storageKey {
+    final owner = ownerId.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9@._-]'), '_');
+    return 'jbf_membre_materiaux_${owner.isEmpty ? 'compte' : owner}';
+  }
 
   Future<List<MateriauItem>> getMateriaux() async {
     try {

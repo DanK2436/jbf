@@ -3,9 +3,12 @@ import '../config/app_config.dart';
 import '../models/membre_models.dart';
 import '../services/supabase_service.dart';
 import '../widgets/stat_badge.dart';
+import 'scan_presence_screen.dart';
 
 class TimesheetScreen extends StatefulWidget {
-  const TimesheetScreen({super.key});
+  final MembreUser user;
+
+  const TimesheetScreen({super.key, required this.user});
 
   @override
   State<TimesheetScreen> createState() => _TimesheetScreenState();
@@ -24,12 +27,19 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
 
   Future<void> _loadPointages() async {
     setState(() => _isLoading = true);
-    final list = await _supabase.fetchPointages();
+    final list = await _supabase.fetchPointages(matricule: widget.user.matricule);
     if (!mounted) return;
     setState(() {
       _pointages = list;
       _isLoading = false;
     });
+  }
+
+  Future<void> _scanner() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ScanPresenceScreen(user: widget.user)),
+    );
+    if (saved == true) await _loadPointages();
   }
 
   @override
@@ -60,18 +70,31 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Mes Feuilles de Temps & Pointages',
+                      const Text('Présence quotidienne par QR',
                           style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 2),
-                      Text('Relevé des heures travaillées et conformité anti-VPN',
+                      Text('Scannez le code affiché par l\'administration. Il expire après chaque scan.',
                           style: TextStyle(color: Colors.grey.shade600, fontSize: 12.5)),
                     ],
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.refresh, color: AppConfig.brandPink),
-                  tooltip: 'Actualiser',
-                  onPressed: _loadPointages,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: AppConfig.brandPink),
+                      onPressed: _scanner,
+                      icon: const Icon(Icons.qr_code_scanner, size: 16),
+                      label: const Text('Scanner le QR du jour'),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.refresh, color: AppConfig.brandPink),
+                      tooltip: 'Actualiser',
+                      onPressed: _loadPointages,
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -217,7 +240,7 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            '${p.dateHeure.day}/${p.dateHeure.month}/${p.dateHeure.year} à ${p.dateHeure.hour.toString().padLeft(2, '0')}:${p.dateHeure.minute.toString().padLeft(2, '0')} • Site : ${p.siteLieu}',
+                                            '${p.dateHeure.day}/${p.dateHeure.month}/${p.dateHeure.year} à ${p.dateHeure.hour.toString().padLeft(2, '0')}:${p.dateHeure.minute.toString().padLeft(2, '0')} • ${p.ipAddress.startsWith('qr:') ? 'Présence QR' : 'Site : ${p.siteLieu}'}',
                                             style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
                                           ),
                                         ],
@@ -235,14 +258,12 @@ class _TimesheetScreenState extends State<TimesheetScreen> {
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(Icons.location_on_outlined, size: 14, color: Colors.grey),
+                                        Icon(p.ipAddress.startsWith('qr:') ? Icons.qr_code_2 : Icons.location_on_outlined, size: 14, color: Colors.grey),
                                         const SizedBox(width: 4),
-                                        Text('${p.latitude.toStringAsFixed(4)}, ${p.longitude.toStringAsFixed(4)}',
-                                            style: TextStyle(color: Colors.grey.shade600, fontSize: 11.5)),
-                                        const SizedBox(width: 10),
-                                        const Icon(Icons.shield, color: AppConfig.successGreen, size: 13),
-                                        const SizedBox(width: 4),
-                                        const Text('Anti-VPN Conforme', style: TextStyle(color: AppConfig.successGreen, fontSize: 11, fontWeight: FontWeight.bold)),
+                                        Text(
+                                          p.ipAddress.startsWith('qr:') ? 'Présence validée par QR' : '${p.latitude.toStringAsFixed(4)}, ${p.longitude.toStringAsFixed(4)}',
+                                          style: TextStyle(color: Colors.grey.shade600, fontSize: 11.5),
+                                        ),
                                       ],
                                     ),
                                     StatBadge(label: p.statutValidation.toUpperCase(), status: p.statutValidation),

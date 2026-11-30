@@ -26,7 +26,11 @@ class _FacturesScreenState extends State<FacturesScreen> {
 
   Future<void> _loadFactures() async {
     setState(() => _isLoading = true);
-    final list = await _dataService.fetchFactures();
+    final list = await _dataService.fetchFactures(
+      clientId: widget.client.id,
+      email: widget.client.email,
+      company: widget.client.companyName,
+    );
     if (!mounted) return;
     setState(() {
       _factures = list;

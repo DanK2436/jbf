@@ -1198,6 +1198,12 @@
 
   // Gestion du coller (Paste)
   document.addEventListener('DOMContentLoaded', () => {
+    const preset = new URLSearchParams(location.search).get('email') || sessionStorage.getItem('JBF_OTP_VERIFIED_EMAIL');
+    const emailInput = document.getElementById('inputEmail');
+    if (preset && emailInput) {
+      emailInput.value = preset;
+      emailInput.readOnly = true;
+    }
     for (let i = 0; i < 6; i++) {
       const el = document.getElementById(`otpInput${i}`);
       el.addEventListener('paste', e => {
@@ -1256,9 +1262,20 @@
         throw new Error('Code de vérification incorrect ou expiré. Veuillez vérifier votre boîte mail ou demander un nouveau code.');
       }
 
+      const clientEmail = (formData.email || '').trim().toLowerCase();
+      if (window.supabase) {
+        const checker = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        const [{ data: prof }, { data: admin }] = await Promise.all([
+          checker.from('profiles').select('id,role').ilike('email', clientEmail).limit(1),
+          checker.from('admin_accounts').select('id').ilike('email', clientEmail).limit(1)
+        ]);
+        if ((prof && prof.length) || (admin && admin.length)) {
+          throw new Error('Cette adresse est déjà utilisée par un compte client, membre ou administrateur. Connectez-vous.');
+        }
+      }
+
       // 2. Code vérifié avec succès ! Création du profil client complet avec UUID valide
       const userId = generateUuidV4();
-      const clientEmail = (formData.email || '').trim().toLowerCase();
       const compName = formData.company || formData.displayName || 'Société Partenaire';
       const contactPerson = formData.contact || formData.displayName || 'Responsable Client';
 

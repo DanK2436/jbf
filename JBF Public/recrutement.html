@@ -1302,6 +1302,15 @@
       return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 
+    function readLocalFile(file) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result || '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+    }
+
     // GESTIONNAIRE D'ENVOI RÉSISTANT & SANS ÉCHEC
     document.getElementById('modalJobForm').addEventListener('submit', async function(e) {
       e.preventDefault();
@@ -1320,6 +1329,18 @@
       const jobTitle = currentSelectedJob ? currentSelectedJob.title : 'Candidat JBF';
       const jobService = currentSelectedJob ? currentSelectedJob.service : 'Sous-traitance Générale';
       const domaineStr = `${jobTitle} — ${jobService}`;
+
+      const cvInput = document.getElementById('mCvInput');
+      if (cvInput && cvInput.files && cvInput.files[0]) {
+        modalCvData = await readLocalFile(cvInput.files[0]);
+      }
+      const docsInput = document.getElementById('mDocsInput');
+      if (docsInput && docsInput.files && docsInput.files.length) {
+        modalDocsList = [];
+        for (const file of docsInput.files) {
+          modalDocsList.push({ nom: file.name, data: await readLocalFile(file) });
+        }
+      }
 
       const generatedId = Math.random().toString(36).substring(2, 8).toUpperCase();
       let dossierRef = `JBF-REC-${generatedId}`;
@@ -1340,6 +1361,8 @@
             domaine_expertise: domaineStr,
             annees_experience: experience,
             cv_url: modalCvData || 'cv-televerse-jbf.pdf',
+            diplomes_attestations_urls: modalDocsList,
+            commentaires_recruteur: motivation,
             statut: 'en_attente'
           }]).select();
 

@@ -35,12 +35,11 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     if (res['success'] == true) {
-      // Contrôle OTP réservé à l'administrateur principal avec email configuré dans le logiciel
-      final configuredEmail = await OtpService().getConfiguredOtpEmail();
+      final user = widget.authService.currentUser;
+      final isGeneralAdmin = user != null && user.role.toLowerCase().contains('super');
+      final configuredEmail = isGeneralAdmin ? await OtpService().getConfiguredOtpEmail() : null;
 
-      if (configuredEmail == null || configuredEmail.isEmpty) {
-        // À la première connexion (ou si aucun email OTP n'a encore été ajouté dans le logiciel) :
-        // Ne demande pas d'OTP et ouvre directement la session administrateur.
+      if (!isGeneralAdmin || configuredEmail == null || configuredEmail.isEmpty) {
         await widget.authService.completeLogin();
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
@@ -49,7 +48,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         );
       } else {
-        // Dès qu'un email a été configuré dans le logiciel : envoi du code OTP obligatoire
+        // Dès qu'un email OTP est configuré, seul l'administrateur général doit saisir le code.
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../models/admin_models.dart';
+import 'pointage_qr.dart';
 
 String _generateUuidV4() {
   final random = Random.secure();
@@ -88,73 +89,75 @@ class SupabaseService {
     return [];
   }
 
-  Future<bool> createMission(MissionItem m) async {
+  /// Retourne null si la mission est enregistrée, sinon le message d'erreur.
+  Future<String?> createMission(MissionItem m) async {
+    final details = [
+      m.description.trim(),
+      if (m.effectif > 0) 'Effectif: ${m.effectif} agent(s)',
+    ].where((line) => line.isNotEmpty).join('\n');
+
+    final payload = <String, dynamic>{
+      'titre': m.titre,
+      'client': m.client,
+      'site_intervention': m.siteIntervention.trim().isEmpty ? 'RDC' : m.siteIntervention.trim(),
+      'service_nom': m.serviceNom,
+      'description': details,
+      'statut': m.statut.isNotEmpty ? m.statut : 'en_cours',
+      'responsable_jbf': m.assignedTo,
+      'budget_alloue': m.budgetUsd,
+      'devise': 'USD',
+      'date_debut': m.dateDebut.toIso8601String(),
+      if (m.dateFin != null) 'date_fin': m.dateFin!.toIso8601String(),
+      if (m.assignedTo.isNotEmpty) 'agents_assignes': [m.assignedTo],
+    };
+
+    final assignedId = m.assignedToId?.trim() ?? '';
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(assignedId);
+    if (isUuid) payload['assigned_to'] = assignedId;
+
     try {
-      final codeMission = 'MSN-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-      final Map<String, dynamic> body = {
-        'titre': m.titre,
-        'code_mission': codeMission,
-        'client': m.client,
-        'client_nom': m.client,
-        'societe': m.client,
-        'site_intervention': m.siteIntervention,
-        'site_lieu': m.siteIntervention,
-        'prestation': m.serviceNom,
-        'service': m.serviceNom,
-        'description': m.description,
-        'statut': m.statut.isNotEmpty ? m.statut : 'en_cours',
-        'responsable_jbf': m.assignedTo,
-        'agents_assignes': [m.assignedTo],
-        'progression_pct': 0,
-        'observations': 'Budget: ${m.budgetUsd.toStringAsFixed(0)} USD • Effectif: ${m.effectif} agent(s)',
-        'budget_alloue': m.budgetUsd,
-        'devise': 'USD',
-        'created_at': DateTime.now().toIso8601String(),
-      };
-
-      body['date_debut'] = m.dateDebut.toIso8601String();
-      if (m.dateFin != null) {
-        body['date_fin'] = m.dateFin!.toIso8601String();
-      }
-      if (m.assignedToId != null && m.assignedToId!.length > 30) {
-        body['valide_par_membre_id'] = m.assignedToId;
-      }
-
-      var res = await http.post(
-        Uri.parse('$_baseUrl/missions'),
-        headers: {
-          ..._headers,
-          'Prefer': 'return=representation',
-        },
-        body: jsonEncode(body),
-      );
-
-      // Si rejeté, repli robuste avec colonnes minimales garanties
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        final minimalBody = {
-          'titre': m.titre,
-          'code_mission': codeMission,
-          'client': m.client,
-          'client_nom': m.client,
-          'site_intervention': m.siteIntervention,
-          'service': m.serviceNom,
-          'statut': m.statut.isNotEmpty ? m.statut : 'en_cours',
-          'responsable_jbf': m.assignedTo,
-          'progression_pct': 0,
-          'description': m.description,
-          'created_at': DateTime.now().toIso8601String(),
-        };
-        res = await http.post(
+      for (var attempt = 0; attempt < 8; attempt++) {
+        final res = await http.post(
           Uri.parse('$_baseUrl/missions'),
-          headers: _headers,
-          body: jsonEncode(minimalBody),
+          headers: {
+            ..._headers,
+            'Prefer': 'return=representation',
+          },
+          body: jsonEncode(payload),
         );
-      }
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final body = res.body.trim();
+          if (body.isEmpty || body == '[]') {
+            return 'La base a refusé de renvoyer la mission créée.';
+          }
+          return null;
+        }
 
-      return res.statusCode >= 200 && res.statusCode < 300;
+        final raw = res.body;
+        String message = raw;
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map && decoded['message'] != null) message = decoded['message'].toString();
+        } catch (_) {}
+
+        final missing = RegExp(r"Could not find the '([^']+)' column").firstMatch(message);
+        if (missing != null && payload.containsKey(missing.group(1))) {
+          payload.remove(missing.group(1));
+          continue;
+        }
+        if (payload.containsKey('agents_assignes')) {
+          payload.remove('agents_assignes');
+          continue;
+        }
+        if (payload.containsKey('assigned_to')) {
+          payload.remove('assigned_to');
+          continue;
+        }
+        return message;
+      }
+      return 'La mission n\'a pas pu être enregistrée.';
     } catch (e) {
-      print('Erreur createMission: $e');
-      return false;
+      return 'Erreur createMission: $e';
     }
   }
 
@@ -217,6 +220,53 @@ class SupabaseService {
     }
   }
 
+  Future<void> _savePresenceKey(String key, String value) async {
+    final res = await http.post(
+      Uri.parse('$_baseUrl/config_cles_api?on_conflict=cle_nom'),
+      headers: {..._headers, 'Prefer': 'resolution=merge-duplicates,return=minimal'},
+      body: jsonEncode({'cle_nom': key, 'cle_valeur': value}),
+    );
+    if (res.statusCode >= 400) {
+      await http.patch(
+        Uri.parse('$_baseUrl/config_cles_api?cle_nom=eq.$key'),
+        headers: _headers,
+        body: jsonEncode({'cle_valeur': value}),
+      );
+    }
+  }
+
+  Future<PresenceQr> currentPresenceQr() async {
+    final res = await http.get(
+      Uri.parse('$_baseUrl/config_cles_api?select=cle_nom,cle_valeur&cle_nom=in.(pointage_qr_token,pointage_qr_until)'),
+      headers: _headers,
+    );
+    var token = '';
+    var until = 0;
+    if (res.statusCode == 200) {
+      final rows = jsonDecode(res.body);
+      if (rows is List) {
+        for (final row in rows) {
+          final key = (row['cle_nom'] ?? '').toString();
+          final value = (row['cle_valeur'] ?? '').toString();
+          if (key == 'pointage_qr_token') token = value;
+          if (key == 'pointage_qr_until') until = int.tryParse(value) ?? 0;
+        }
+      }
+    }
+    if (res.statusCode != 200) {
+      return const PresenceQr(payload: '', secondsLeft: 0);
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (token.isEmpty || until <= now) {
+      token = PointageQr.mint();
+      until = now + PointageQr.lifetime.inMilliseconds;
+      await _savePresenceKey('pointage_qr_token', token);
+      await _savePresenceKey('pointage_qr_until', '$until');
+    }
+    final left = ((until - DateTime.now().millisecondsSinceEpoch) / 1000).ceil();
+    return PresenceQr(payload: PointageQr.payload(token), secondsLeft: left < 0 ? 0 : left);
+  }
+
   // -------------------------------------------------------------
   // DEMANDES DE CONGÉS
   // -------------------------------------------------------------
@@ -230,14 +280,14 @@ class SupabaseService {
         final List<dynamic> list = jsonDecode(res.body);
         return list.map((j) => CongeItem(
               id: j['id']?.toString() ?? '',
-              agentNom: j['agent_nom'] ?? 'Collaborateur',
+              agentNom: j['agent_nom'] ?? j['membre_nom'] ?? 'Collaborateur',
               typeConge: j['type_conge'] ?? 'Annuel',
               dateDebut: DateTime.tryParse(j['date_debut'] ?? '') ?? DateTime.now(),
               dateFin: DateTime.tryParse(j['date_fin'] ?? '') ?? DateTime.now(),
-              nombreJours: int.tryParse(j['nombre_jours']?.toString() ?? '1') ?? 1,
+              nombreJours: int.tryParse((j['nombre_jours'] ?? j['jours_ouvrables'] ?? '1').toString()) ?? 1,
               motif: j['motif'] ?? '',
               statut: j['statut'] ?? 'en_attente',
-              commentaireAdmin: j['commentaire_admin'] ?? '',
+              commentaireAdmin: j['commentaire_admin'] ?? j['remarques'] ?? j['motif_rejet'] ?? '',
             )).toList();
       }
     } catch (e) {
@@ -247,16 +297,33 @@ class SupabaseService {
   }
 
   Future<bool> decideConge(String id, String statut, String commentaire) async {
+    final payload = <String, dynamic>{
+      'statut': statut,
+      'commentaire_admin': commentaire,
+      'remarques': commentaire,
+      if (statut == 'refuse') 'motif_rejet': commentaire,
+    };
     try {
-      final res = await http.patch(
-        Uri.parse('$_baseUrl/demandes_conges?id=eq.$id'),
-        headers: _headers,
-        body: jsonEncode({
-          'statut': statut,
-          'commentaire_admin': commentaire,
-        }),
-      );
-      return res.statusCode >= 200 && res.statusCode < 300;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        final res = await http.patch(
+          Uri.parse('$_baseUrl/demandes_conges?id=eq.$id'),
+          headers: _headers,
+          body: jsonEncode(payload),
+        );
+        if (res.statusCode >= 200 && res.statusCode < 300) return true;
+        String message = res.body;
+        try {
+          final decoded = jsonDecode(res.body);
+          if (decoded is Map && decoded['message'] != null) message = decoded['message'].toString();
+        } catch (_) {}
+        final missing = RegExp(r"Could not find the '([^']+)' column").firstMatch(message);
+        if (missing != null && payload.containsKey(missing.group(1))) {
+          payload.remove(missing.group(1));
+          continue;
+        }
+        return false;
+      }
+      return false;
     } catch (e) {
       print('Erreur decideConge: $e');
       return false;

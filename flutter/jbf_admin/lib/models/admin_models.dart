@@ -192,12 +192,12 @@ class MissionItem {
           ? DateTime.tryParse(json['date_fin'].toString())
           : null,
       description: json['description'] ?? json['observations'] ?? '',
-      assignedTo: json['responsable_jbf'] ?? json['assigned_to'] ?? '',
+      assignedTo: (json['responsable_jbf'] ?? '').toString().trim().isNotEmpty
+          ? json['responsable_jbf'].toString()
+          : (json['assigned_to'] ?? '').toString(),
       assignedToId: json['assigned_to']?.toString(),
       statut: json['statut'] ?? 'en_cours',
-      budgetUsd: (json['budget_usd'] != null)
-          ? double.tryParse(json['budget_usd'].toString()) ?? 0.0
-          : 0.0,
+      budgetUsd: double.tryParse((json['budget_alloue'] ?? json['budget_usd'] ?? '0').toString()) ?? 0.0,
       effectif: int.tryParse(json['effectif']?.toString() ?? '1') ?? 1,
       rapport: json['rapport'] ?? '',
     );

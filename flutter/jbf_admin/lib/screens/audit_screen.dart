@@ -56,7 +56,7 @@ class _AuditScreenState extends State<AuditScreen> {
   String _searchQuery = '';
 
   final List<String> _severityFilters = ['Tous', 'Info', 'Warning', 'Danger', 'Success'];
-  final List<String> _moduleFilters = ['Tous', 'Sécurité', 'Utilisateurs', 'Devis', 'Services', 'CMS', 'Système'];
+  final List<String> _moduleFilters = ['Tous', 'Système', 'Site web', 'Pointage', 'Finance', 'Devis', 'Sécurité'];
 
   @override
   void initState() {
@@ -66,92 +66,94 @@ class _AuditScreenState extends State<AuditScreen> {
 
   Future<void> _fetchAuditLogs() async {
     setState(() => _isLoading = true);
-    try {
-      final url = '${AppConfig.supabaseUrl}/rest/v1/audit_logs?select=*&order=created_at.desc&limit=100';
-      final res = await http.get(
-        Uri.parse(url),
-        headers: {
-          'apikey': AppConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
-        },
-      ).timeout(const Duration(seconds: 5));
+    final headers = {
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+    };
+    final logs = <AuditLogItem>[];
 
-      if (res.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(res.body);
-        if (mounted) {
-          setState(() {
-            _logs = data.map((j) => AuditLogItem.fromJson(j)).toList();
-            _isLoading = false;
-          });
-          return;
+    Future<void> pull(String url, AuditLogItem Function(Map<String, dynamic>) map) async {
+      try {
+        final res = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) return;
+        final rows = jsonDecode(res.body);
+        if (rows is! List) return;
+        for (final row in rows) {
+          logs.add(map(Map<String, dynamic>.from(row as Map)));
         }
-      }
-    } catch (_) {}
-
-    // Fallback real-life system audit events if audit_logs table is newly provisioned
-    if (mounted) {
-      final now = DateTime.now();
-      setState(() {
-        _logs = [
-          AuditLogItem(
-            id: 'LOG-001',
-            action: 'Connexion Super Admin Sécurisée',
-            details: 'Authentification réussie Direction Générale avec validation des clés API.',
-            userEmail: 'services@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Airtel RDC - Lubumbashi)',
-            severity: 'success',
-            module: 'Sécurité',
-            timestamp: now.subtract(const Duration(minutes: 5)),
-          ),
-          AuditLogItem(
-            id: 'LOG-002',
-            action: 'Mise à jour Permissions Sous-Admin',
-            details: 'Modification des droits d\'accès granulaires aux modules Devis et Missions.',
-            userEmail: 'direction@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Lubumbashi)',
-            severity: 'info',
-            module: 'Utilisateurs',
-            timestamp: now.subtract(const Duration(minutes: 25)),
-          ),
-          AuditLogItem(
-            id: 'LOG-003',
-            action: 'Contrôle Anti-VPN / Pointage',
-            details: 'Vérification intégrité IP et géolocalisation des pointages membres.',
-            userEmail: 'system@jbf-service.com',
-            userRole: 'Automate Sécurité',
-            ipAddress: '127.0.0.1 (Serveur)',
-            severity: 'info',
-            module: 'Sécurité',
-            timestamp: now.subtract(const Duration(hours: 1)),
-          ),
-          AuditLogItem(
-            id: 'LOG-004',
-            action: 'Publication Contenu CMS',
-            details: 'Actualisation des coordonnées de contact et activation des services partenaires.',
-            userEmail: 'direction@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Lubumbashi)',
-            severity: 'info',
-            module: 'CMS',
-            timestamp: now.subtract(const Duration(hours: 3)),
-          ),
-          AuditLogItem(
-            id: 'LOG-005',
-            action: 'Génération Clé OTP de Secours',
-            details: 'Création d\'un token OTP temporaire pour responsable chantier.',
-            userEmail: 'services@admin.jbf',
-            userRole: 'Super Admin',
-            ipAddress: '105.101.44.12 (Lubumbashi)',
-            severity: 'warning',
-            module: 'Sécurité',
-            timestamp: now.subtract(const Duration(hours: 6)),
-          ),
-        ];
-        _isLoading = false;
-      });
+      } catch (_) {}
     }
+
+    await pull(
+      '${AppConfig.supabaseUrl}/rest/v1/audit_logs?select=*&order=created_at.desc&limit=80',
+      (row) {
+        final detailsRaw = row['details'];
+        final details = detailsRaw is Map
+            ? jsonEncode(detailsRaw)
+            : (detailsRaw?.toString().isNotEmpty == true ? detailsRaw.toString() : (row['target'] ?? '').toString());
+        final action = (row['action'] ?? 'Action').toString();
+        return AuditLogItem(
+          id: (row['id'] ?? '').toString(),
+          action: action,
+          details: details,
+          userEmail: (row['admin_nom'] ?? row['user_email'] ?? 'système').toString(),
+          userRole: (row['user_role'] ?? '').toString(),
+          ipAddress: (row['ip_address'] ?? '').toString(),
+          severity: action == 'visite_site' ? 'info' : ((row['severity'] ?? 'info').toString()),
+          module: action == 'visite_site' ? 'Site web' : ((row['module'] ?? 'Système').toString()),
+          timestamp: DateTime.tryParse((row['created_at'] ?? '').toString()) ?? DateTime.now(),
+        );
+      },
+    );
+    await pull(
+      '${AppConfig.supabaseUrl}/rest/v1/pointages?select=id,agent_nom,matricule,type_pointage,site_lieu,date_heure,created_at&order=date_heure.desc&limit=40',
+      (row) => AuditLogItem(
+        id: (row['id'] ?? '').toString(),
+        action: 'Pointage ${(row['type_pointage'] ?? '').toString()}',
+        details: '${row['agent_nom'] ?? ''} • ${row['site_lieu'] ?? ''}',
+        userEmail: (row['matricule'] ?? row['agent_nom'] ?? '').toString(),
+        userRole: 'Membre',
+        ipAddress: '',
+        severity: 'success',
+        module: 'Pointage',
+        timestamp: DateTime.tryParse((row['date_heure'] ?? row['created_at'] ?? '').toString()) ?? DateTime.now(),
+      ),
+    );
+    await pull(
+      '${AppConfig.supabaseUrl}/rest/v1/factures?select=id,numero_facture,client_nom,statut,montant_ttc,created_at&order=created_at.desc&limit=30',
+      (row) => AuditLogItem(
+        id: (row['id'] ?? '').toString(),
+        action: 'Facture ${row['numero_facture'] ?? ''}',
+        details: '${row['client_nom'] ?? ''} • ${row['statut'] ?? ''} • ${row['montant_ttc'] ?? ''} USD',
+        userEmail: (row['client_nom'] ?? '').toString(),
+        userRole: 'Client',
+        ipAddress: '',
+        severity: 'info',
+        module: 'Finance',
+        timestamp: DateTime.tryParse((row['created_at'] ?? '').toString()) ?? DateTime.now(),
+      ),
+    );
+    await pull(
+      '${AppConfig.supabaseUrl}/rest/v1/demandes_devis?select=id,nom,client_nom,email,statut,created_at&order=created_at.desc&limit=30',
+      (row) => AuditLogItem(
+        id: (row['id'] ?? '').toString(),
+        action: 'Demande de devis',
+        details: '${row['client_nom'] ?? row['nom'] ?? ''} • ${row['statut'] ?? ''}',
+        userEmail: (row['email'] ?? row['nom'] ?? '').toString(),
+        userRole: 'Client',
+        ipAddress: '',
+        severity: 'info',
+        module: 'Devis',
+        timestamp: DateTime.tryParse((row['created_at'] ?? '').toString()) ?? DateTime.now(),
+      ),
+    );
+
+    logs.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (!mounted) return;
+    setState(() {
+      _logs = logs;
+      _isLoading = false;
+    });
   }
 
   List<AuditLogItem> get _filteredLogs {
@@ -296,44 +298,40 @@ class _AuditScreenState extends State<AuditScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             color: Colors.white,
-            child: Row(
+            child: Column(
               children: [
-                // Search Input
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search, size: 20),
-                      hintText: 'Rechercher par action, email, adresse IP ou mot-clé...',
-                      filled: true,
-                      fillColor: const Color(0xFFF9FAFB),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
-                    ),
-                    onChanged: (val) => setState(() => _searchQuery = val),
+                TextField(
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    hintText: 'Rechercher par action, email ou mot-clé...',
+                    filled: true,
+                    fillColor: const Color(0xFFF9FAFB),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
                   ),
+                  onChanged: (val) => setState(() => _searchQuery = val),
                 ),
-                const SizedBox(width: 14),
-
-                // Severity Filter
-                DropdownButton<String>(
-                  value: _selectedSeverity,
-                  underline: const SizedBox(),
-                  items: _severityFilters.map((s) => DropdownMenuItem(value: s, child: Text('Gravité : $s', style: const TextStyle(fontSize: 13)))).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _selectedSeverity = val);
-                  },
-                ),
-                const SizedBox(width: 14),
-
-                // Module Filter
-                DropdownButton<String>(
-                  value: _selectedModule,
-                  underline: const SizedBox(),
-                  items: _moduleFilters.map((m) => DropdownMenuItem(value: m, child: Text('Module : $m', style: const TextStyle(fontSize: 13)))).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _selectedModule = val);
-                  },
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 14,
+                  children: [
+                    DropdownButton<String>(
+                      value: _selectedSeverity,
+                      underline: const SizedBox(),
+                      items: _severityFilters.map((s) => DropdownMenuItem(value: s, child: Text('Gravité : $s', style: const TextStyle(fontSize: 13)))).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _selectedSeverity = val);
+                      },
+                    ),
+                    DropdownButton<String>(
+                      value: _selectedModule,
+                      underline: const SizedBox(),
+                      items: _moduleFilters.map((m) => DropdownMenuItem(value: m, child: Text('Module : $m', style: const TextStyle(fontSize: 13)))).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _selectedModule = val);
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),

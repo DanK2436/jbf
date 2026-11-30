@@ -103,6 +103,10 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
   // Textes & Slogans
   final _titreHeroCtrl = TextEditingController(text: 'Leader Multi-Services & Sous-Traitance Agréée ARSP en RDC');
   final _sousTitreHeroCtrl = TextEditingController(text: 'Mines & Extraction • BTP & Génie Civil • Catering Industriel HACCP');
+  final _pageAproposCtrl = TextEditingController();
+  final _pageCguCtrl = TextEditingController();
+  final _pageMentionsCtrl = TextEditingController();
+  final _pagePolitiqueCtrl = TextEditingController();
 
   // Toggles natifs de Sections & Pages
   final Map<String, bool> _sectionToggles = {
@@ -166,6 +170,10 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
     _adresseSiegeCtrl.dispose();
     _titreHeroCtrl.dispose();
     _sousTitreHeroCtrl.dispose();
+    _pageAproposCtrl.dispose();
+    _pageCguCtrl.dispose();
+    _pageMentionsCtrl.dispose();
+    _pagePolitiqueCtrl.dispose();
     super.dispose();
   }
 
@@ -218,6 +226,14 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
               _titreHeroCtrl.text = val;
             } else if (cle == 'soustitre_hero_principal') {
               _sousTitreHeroCtrl.text = val;
+            } else if (cle == 'page_apropos_html') {
+              _pageAproposCtrl.text = val;
+            } else if (cle == 'page_cgu_html') {
+              _pageCguCtrl.text = val;
+            } else if (cle == 'page_mentions_html') {
+              _pageMentionsCtrl.text = val;
+            } else if (cle == 'page_politique_html') {
+              _pagePolitiqueCtrl.text = val;
             } else if (cle == 'cms_custom_elements_json') {
               try {
                 final List<dynamic> dec = jsonDecode(val);
@@ -368,6 +384,10 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
       {'cle_nom': 'contact_adresse', 'cle_valeur': _adresseSiegeCtrl.text.trim()},
       {'cle_nom': 'titre_hero_principal', 'cle_valeur': _titreHeroCtrl.text.trim()},
       {'cle_nom': 'soustitre_hero_principal', 'cle_valeur': _sousTitreHeroCtrl.text.trim()},
+      {'cle_nom': 'page_apropos_html', 'cle_valeur': _pageAproposCtrl.text.trim()},
+      {'cle_nom': 'page_cgu_html', 'cle_valeur': _pageCguCtrl.text.trim()},
+      {'cle_nom': 'page_mentions_html', 'cle_valeur': _pageMentionsCtrl.text.trim()},
+      {'cle_nom': 'page_politique_html', 'cle_valeur': _pagePolitiqueCtrl.text.trim()},
       {
         'cle_nom': 'cms_custom_elements_json',
         'cle_valeur': jsonEncode(_customElements.map((e) => e.toJson()).toList())
@@ -1090,6 +1110,54 @@ class _CmsContentManagerScreenState extends State<CmsContentManagerScreen> with 
                   controller: _sousTitreHeroCtrl,
                   decoration: const InputDecoration(
                     labelText: 'Sous-titre / Spécialités Principales',
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Pages publiques. Laisser vide pour conserver le texte déjà dans le site. Le HTML simple (titres, paragraphes, listes) est accepté.',
+                    style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _pageAproposCtrl,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    labelText: 'À propos — histoire et mission',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _pageCguCtrl,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    labelText: 'Conditions générales d\'utilisation',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _pageMentionsCtrl,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    labelText: 'Mentions légales',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _pagePolitiqueCtrl,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    labelText: 'Politique de confidentialité',
+                    alignLabelWithHint: true,
                   ),
                 ),
               ],

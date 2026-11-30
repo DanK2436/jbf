@@ -796,7 +796,8 @@
     let companyName = 'Société Partenaire JBF';
     let contactName = activeEmailTarget.split('@')[0];
     let phone = '';
-    let clientId = 'cli-' + Date.now().toString().slice(-4);
+    let clientId = '';
+    let hasAccount = false;
 
     try {
       if (window.supabase) {
@@ -804,8 +805,9 @@
           window.JBF_CLIENT_CONFIG?.SUPABASE_URL || 'https://dvzwqxcaiagczyonrhsg.supabase.co',
           window.JBF_CLIENT_CONFIG?.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o'
         );
-        const { data: prof } = await client.from('profiles').select('*').eq('email', activeEmailTarget).maybeSingle();
+        const { data: prof } = await client.from('profiles').select('*').ilike('email', activeEmailTarget).maybeSingle();
         if (prof) {
+          hasAccount = true;
           clientId = prof.id || clientId;
           contactName = prof.nom_complet || prof.full_name || contactName;
           companyName = prof.entreprise || prof.company || companyName;
@@ -813,6 +815,15 @@
         }
       }
     } catch (_) {}
+
+    if (!hasAccount) {
+      sessionStorage.setItem('JBF_OTP_VERIFIED_EMAIL', activeEmailTarget);
+      showSuccess('Code accepté. Créez votre compte pour terminer la connexion.');
+      setTimeout(() => {
+        window.location.href = 'register.html?email=' + encodeURIComponent(activeEmailTarget) + '&depuis=otp';
+      }, 700);
+      return;
+    }
 
     const clientSession = {
       id: clientId,

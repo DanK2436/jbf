@@ -8,7 +8,9 @@ import 'leaves_screen.dart';
 import 'chat_screen.dart';
 import 'resources_screen.dart';
 import 'devis_membre_screen.dart';
+import 'devis_envoyes_screen.dart';
 import 'progression_mission_screen.dart';
+import 'timesheet_screen.dart';
 import 'login_screen.dart';
 
 class MembreMainScreen extends StatefulWidget {
@@ -22,6 +24,7 @@ class MembreMainScreen extends StatefulWidget {
 
 class _MembreMainScreenState extends State<MembreMainScreen> {
   int _selectedIndex = 0;
+  static const _mobileTabs = [0, 1, 5, 3, 7];
 
   final List<String> _titles = [
     'Tableau de Bord Collaborateur',
@@ -31,6 +34,8 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
     'Bibliothèque Documentaire HSE',
     'Devis & Base Locale Matériaux (Hors-Ligne)',
     'Feuille de Route & Progression des Missions',
+    'Pointages & Feuilles de Temps',
+    'Devis déjà transmis',
   ];
 
   Widget _buildBody() {
@@ -53,6 +58,10 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
         return DevisMembreScreen(user: user);
       case 6:
         return ProgressionMissionScreen(user: user);
+      case 7:
+        return TimesheetScreen(user: user);
+      case 8:
+        return DevisEnvoyesScreen(user: user);
       default:
         return DashboardScreen(
           user: user,
@@ -197,11 +206,13 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                   _buildNavItem(3, Icons.chat_outlined, Icons.chat, 'Messagerie & Équipe'),
                   _buildNavItem(4, Icons.folder_outlined, Icons.folder, 'Bibliothèque HSE'),
                   _buildNavItem(5, Icons.request_quote_outlined, Icons.request_quote, 'Devis & BDD Matériaux'),
+                  _buildNavItem(8, Icons.inventory_outlined, Icons.inventory, 'Devis transmis'),
                   _buildNavItem(6, Icons.task_alt_outlined, Icons.task_alt, 'Progression Missions'),
+                  _buildNavItem(7, Icons.access_time_outlined, Icons.access_time, 'Pointages & Temps'),
                 ],
               ),
             ),
-          Expanded(child: _buildBody()),
+          Expanded(child: SafeArea(top: false, child: _buildBody())),
         ],
       ),
       drawer: isDesktop
@@ -228,7 +239,9 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                   _buildDrawerItem(3, Icons.chat, 'Messagerie & Équipe'),
                   _buildDrawerItem(4, Icons.folder, 'Bibliothèque HSE'),
                   _buildDrawerItem(5, Icons.request_quote, 'Devis & BDD Matériaux'),
+                  _buildDrawerItem(8, Icons.inventory, 'Devis transmis'),
                   _buildDrawerItem(6, Icons.task_alt, 'Progression Missions'),
+                  _buildDrawerItem(7, Icons.access_time, 'Pointages & Temps'),
                   const Divider(),
                   ListTile(
                     leading: const Icon(Icons.settings, color: AppConfig.brandPink),
@@ -240,6 +253,24 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                   ),
                 ],
               ),
+            ),
+      bottomNavigationBar: isDesktop
+          ? null
+          : BottomNavigationBar(
+              type: BottomNavigationBarType.fixed,
+              selectedItemColor: AppConfig.brandPink,
+              unselectedItemColor: Colors.grey.shade600,
+              selectedFontSize: 11,
+              unselectedFontSize: 10,
+              currentIndex: _mobileTabs.contains(_selectedIndex) ? _mobileTabs.indexOf(_selectedIndex) : 0,
+              onTap: (index) => setState(() => _selectedIndex = _mobileTabs[index]),
+              items: const [
+                BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), label: 'Accueil'),
+                BottomNavigationBarItem(icon: Icon(Icons.engineering_outlined), label: 'Missions'),
+                BottomNavigationBarItem(icon: Icon(Icons.request_quote_outlined), label: 'Devis'),
+                BottomNavigationBarItem(icon: Icon(Icons.chat_outlined), label: 'Messages'),
+                BottomNavigationBarItem(icon: Icon(Icons.qr_code_scanner), label: 'Pointage'),
+              ],
             ),
     );
   }
@@ -260,7 +291,7 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
           ],
         ),
         content: SizedBox(
-          width: 480,
+          width: MediaQuery.sizeOf(ctx).width < 520 ? MediaQuery.sizeOf(ctx).width - 64 : 480,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -300,7 +331,9 @@ class _MembreMainScreenState extends State<MembreMainScreen> {
                 const SizedBox(height: 4),
                 Text('Province d\'Affectation : ${user?.province ?? "Haut-Katanga"}'),
                 const SizedBox(height: 4),
-                Text('Solde Congés Payés : ${user?.soldeConges ?? 18} jours'),
+                Text(user != null && user.soldeCongesRenseigne
+                    ? 'Solde Congés Payés : ${user.soldeConges} jours'
+                    : 'Solde Congés Payés : non renseigné'),
                 const SizedBox(height: 14),
                 const Text('Paramètres & Coordonnées', style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),

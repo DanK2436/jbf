@@ -106,16 +106,28 @@ if (\$dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return 'application/octet-stream';
   }
 
-  /// Téléverse le fichier vers Supabase Storage (bucket 'documents' ou 'galerie')
-  /// et retourne l'URL publique directe accessible.
+  /// Téléverse le fichier vers Supabase Storage et retourne une URL lisible.
+  /// Si le bucket refuse le fichier, un document léger est enregistré en data URL.
   static Future<String?> uploadToSupabase({
     required LocalPickedFile file,
     required String bucket,
   }) async {
     final cleanFileName = '${DateTime.now().millisecondsSinceEpoch}_${file.name.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_')}';
     final mimeType = getMimeType(file.name);
+    final headers = {
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+      'Content-Type': 'application/json',
+    };
 
-    // 1. Envoi vers Supabase Storage API
+    try {
+      await http.post(
+        Uri.parse('${AppConfig.supabaseUrl}/storage/v1/bucket'),
+        headers: headers,
+        body: jsonEncode({'id': bucket, 'name': bucket, 'public': true}),
+      ).timeout(const Duration(seconds: 8));
+    } catch (_) {}
+
     try {
       final uploadUrl = '${AppConfig.supabaseUrl}/storage/v1/object/$bucket/$cleanFileName';
       final res = await http.post(
@@ -127,15 +139,14 @@ if (\$dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           'x-upsert': 'true',
         },
         body: file.bytes,
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 20));
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return '${AppConfig.supabaseUrl}/storage/v1/object/public/$bucket/$cleanFileName';
       }
     } catch (_) {}
 
-    // 2. Si image et échec du bucket, encodage Base64 Data URI
-    if (mimeType.startsWith('image/')) {
+    if (file.sizeInBytes <= 400000) {
       final b64 = base64Encode(file.bytes);
       return 'data:$mimeType;base64,$b64';
     }

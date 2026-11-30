@@ -26,7 +26,11 @@ class _LeavesScreenState extends State<LeavesScreen> {
 
   Future<void> _loadLeaves() async {
     setState(() => _isLoading = true);
-    final list = await _supabase.fetchLeaves(agentNom: widget.user.fullName);
+    final list = await _supabase.fetchLeaves(
+      agentNom: widget.user.fullName,
+      membreId: widget.user.id,
+      matricule: widget.user.matricule,
+    );
     if (!mounted) return;
     setState(() {
       _leaves = list;
@@ -59,8 +63,12 @@ class _LeavesScreenState extends State<LeavesScreen> {
                   children: [
                     Text('Agent : ${widget.user.fullName} (${widget.user.matricule})',
                         style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Text('Solde légal : ${widget.user.soldeConges} jours restants',
-                        style: const TextStyle(color: AppConfig.brandPinkDark, fontWeight: FontWeight.bold)),
+                    Text(
+                      widget.user.soldeCongesRenseigne
+                          ? 'Solde légal : ${widget.user.soldeConges} jours restants'
+                          : 'Solde légal : non renseigné sur le profil',
+                      style: const TextStyle(color: AppConfig.brandPinkDark, fontWeight: FontWeight.bold),
+                    ),
                     const SizedBox(height: 14),
                     const Text('Nature de l\'Absence', style: TextStyle(fontWeight: FontWeight.w600)),
                     const SizedBox(height: 6),
@@ -153,8 +161,10 @@ class _LeavesScreenState extends State<LeavesScreen> {
               ElevatedButton(
                 onPressed: () async {
                   Navigator.of(ctx).pop();
-                  await _supabase.createLeaveRequest(
+                  final ok = await _supabase.createLeaveRequest(
                     agentNom: widget.user.fullName,
+                    membreId: widget.user.id,
+                    matricule: widget.user.matricule,
                     typeConge: type,
                     debut: debut,
                     fin: fin,
@@ -162,8 +172,14 @@ class _LeavesScreenState extends State<LeavesScreen> {
                     motif: motifCtrl.text.isNotEmpty ? motifCtrl.text : 'Congé $type sollicité',
                   );
                   _loadLeaves();
+                  if (!context.mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Demande de congé enregistrée dans la table demandes_conges Supabase')),
+                    SnackBar(
+                      content: Text(ok
+                          ? 'Demande envoyée à l\'administration.'
+                          : 'La demande n\'a pas été enregistrée.'),
+                      backgroundColor: ok ? AppConfig.successGreen : AppConfig.dangerRed,
+                    ),
                   );
                 },
                 child: const Text('Soumettre dans Supabase'),
@@ -428,9 +444,14 @@ class _LeavesScreenState extends State<LeavesScreen> {
                         const Text('SOLDE DE CONGÉS DISPONIBLE',
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
                         const SizedBox(height: 4),
-                        Text('${widget.user.soldeConges} Jours',
-                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppConfig.brandPink)),
-                        const Text('Droits légaux enregistrés en BDD', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
+                        Text(
+                          widget.user.soldeCongesRenseigne ? '${widget.user.soldeConges} Jours' : 'Non renseigné',
+                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppConfig.brandPink),
+                        ),
+                        Text(
+                          widget.user.soldeCongesRenseigne ? 'Droits enregistrés sur le profil' : 'Aucun solde enregistré sur le profil',
+                          style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                        ),
                       ],
                     ),
                   ),

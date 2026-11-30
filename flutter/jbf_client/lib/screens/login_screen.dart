@@ -113,7 +113,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
     if (!mounted) return;
 
-    if (res['success'] == true) {
+    if (res['needsAccount'] == true) {
+      _regEmailController.text = email;
+      _tabController.animateTo(2);
+      setState(() {
+        _isLoading = false;
+        _successMessage = 'Code accepté. Complétez la création du compte pour entrer.';
+        _errorMessage = null;
+      });
+    } else if (res['success'] == true) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ClientMainScreen(authService: widget.authService),

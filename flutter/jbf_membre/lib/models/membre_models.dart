@@ -9,6 +9,7 @@ class MembreUser {
   final String province;
   final String role;
   int soldeConges;
+  final bool soldeCongesRenseigne;
   final String avatar;
   final String token;
 
@@ -23,22 +24,24 @@ class MembreUser {
     this.province = 'Haut-Katanga (Lubumbashi)',
     this.role = 'Membre Collaborateur',
     this.soldeConges = 18,
+    this.soldeCongesRenseigne = false,
     required this.avatar,
     required this.token,
   });
 
   factory MembreUser.fromJson(Map<String, dynamic> json) {
     return MembreUser(
-      id: json['id']?.toString() ?? 'mbr-1',
-      fullName: json['name'] ?? json['full_name'] ?? 'Jean-Pierre Mulamba',
-      email: json['email'] ?? 'jp.mulamba@jbf-services.cd',
-      phone: json['phone'] ?? '+243',
-      matricule: json['matricule'] ?? 'JBF-M-2026-012',
-      poste: json['poste'] ?? 'Chef d\'Équipe Soudure & Tuyauterie',
-      sectionNom: json['section_nom'] ?? 'Maintenance & Soudure',
-      province: json['province'] ?? 'Lualaba (Kolwezi)',
-      role: json['role'] ?? 'Membre Collaborateur',
-      soldeConges: int.tryParse(json['solde_conges']?.toString() ?? '18') ?? 18,
+      id: json['id']?.toString() ?? '',
+      fullName: json['name'] ?? json['full_name'] ?? json['nom_complet'] ?? 'Collaborateur',
+      email: json['email'] ?? '',
+      phone: json['phone'] ?? json['telephone'] ?? '',
+      matricule: json['matricule'] ?? '',
+      poste: json['poste'] ?? 'Collaborateur',
+      sectionNom: json['section_nom'] ?? 'Non renseignée',
+      province: json['province'] ?? 'Non renseignée',
+      role: json['role'] ?? 'membre',
+      soldeConges: int.tryParse(json['solde_conges']?.toString() ?? '') ?? 0,
+      soldeCongesRenseigne: json['solde_conges'] != null,
       avatar: json['avatar'] ?? 'JM',
       token: json['token'] ?? 'token-membre',
     );
@@ -124,6 +127,7 @@ class PointageRecord {
 
 class LeaveRequest {
   final String id;
+  final String agentNom;
   final String typeConge;
   final DateTime dateDebut;
   final DateTime dateFin;
@@ -134,6 +138,7 @@ class LeaveRequest {
 
   LeaveRequest({
     required this.id,
+    this.agentNom = '',
     required this.typeConge,
     required this.dateDebut,
     required this.dateFin,

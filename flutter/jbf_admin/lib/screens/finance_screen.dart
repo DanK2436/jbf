@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import 'facture_normalisee.dart';
 
 class FinanceScreen extends StatefulWidget {
   const FinanceScreen({super.key});
@@ -16,6 +17,11 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
   List<Map<String, dynamic>> _ecritures = [];
   double _totalRecettes = 0.0;
   double _totalDepenses = 0.0;
+  List<Map<String, dynamic>> _clients = [];
+  List<Map<String, dynamic>> _factures = [];
+  String _etablissement = 'JBF SERVICES SARL';
+  String _logo = '';
+  List<Map<String, String>> _documents = [];
 
   @override
   void initState() {
@@ -121,6 +127,275 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
         _isLoading = false;
       });
     }
+    await _loadClientsEtEntreprise();
+  }
+
+  Map<String, String> get _apiHeaders => {
+        'apikey': AppConfig.supabaseAnonKey,
+        'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+        'Content-Type': 'application/json; charset=utf-8',
+      };
+
+  Future<void> _loadClientsEtEntreprise() async {
+    final clients = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    void addClient(Map<String, dynamic> raw) {
+      final label = _clientLabel(raw).trim();
+      if (label.isEmpty) return;
+      final key = label.toLowerCase();
+      if (!seen.add(key)) return;
+      clients.add(raw);
+    }
+
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/profiles?role=eq.client&select=id,email,full_name,nom_complet,nom,prenom,entreprise,company'),
+        headers: _apiHeaders,
+      );
+      if (res.statusCode == 200) {
+        for (final row in jsonDecode(res.body) as List) {
+          addClient(Map<String, dynamic>.from(row as Map));
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/demandes_devis?select=client_nom,nom,societe,email,client_email&order=created_at.desc&limit=200'),
+        headers: _apiHeaders,
+      );
+      if (res.statusCode == 200) {
+        for (final row in jsonDecode(res.body) as List) {
+          final map = Map<String, dynamic>.from(row as Map);
+          addClient({
+            'full_name': map['client_nom'] ?? map['nom'],
+            'entreprise': map['societe'],
+            'email': map['email'] ?? map['client_email'],
+          });
+        }
+      }
+    } catch (_) {}
+
+    final factures = <Map<String, dynamic>>[];
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures?select=*&order=created_at.desc'),
+        headers: _apiHeaders,
+      );
+      if (res.statusCode == 200) {
+        for (final row in jsonDecode(res.body) as List) {
+          factures.add(Map<String, dynamic>.from(row as Map));
+        }
+      }
+    } catch (_) {}
+
+    var nom = _etablissement;
+    var logo = '';
+    var docs = <Map<String, String>>[];
+    try {
+      final res = await http.get(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/config_cles_api?select=cle_nom,cle_valeur&cle_nom=in.(entreprise_nom,entreprise_logo,entreprise_documents_json)'),
+        headers: _apiHeaders,
+      );
+      if (res.statusCode == 200) {
+        for (final row in jsonDecode(res.body) as List) {
+          final key = (row['cle_nom'] ?? '').toString();
+          final value = (row['cle_valeur'] ?? '').toString();
+          if (key == 'entreprise_nom' && value.trim().isNotEmpty) nom = value.trim();
+          if (key == 'entreprise_logo') logo = value.trim();
+          if (key == 'entreprise_documents_json' && value.trim().isNotEmpty) {
+            final parsed = jsonDecode(value);
+            if (parsed is List) {
+              docs = parsed.map((item) {
+                final map = Map<String, dynamic>.from(item as Map);
+                return {'nom': (map['nom'] ?? '').toString(), 'url': (map['url'] ?? '').toString()};
+              }).where((item) => item['nom']!.isNotEmpty).toList();
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      _clients = clients;
+      _factures = factures;
+      _etablissement = nom;
+      _logo = logo;
+      _documents = docs;
+    });
+  }
+
+  String _clientLabel(Map<String, dynamic> client) {
+    final company = (client['entreprise'] ?? client['company'] ?? client['societe'] ?? '').toString().trim();
+    final person = (client['full_name'] ?? client['nom_complet'] ?? '${client['prenom'] ?? ''} ${client['nom'] ?? ''}').toString().trim();
+    if (company.isNotEmpty) return company;
+    if (person.isNotEmpty) return person;
+    return (client['email'] ?? '').toString().trim();
+  }
+
+  Future<String?> _postFacture(Map<String, dynamic> body) async {
+    final payload = Map<String, dynamic>.from(body);
+    for (var attempt = 0; attempt < 8; attempt++) {
+      final res = await http.post(
+        Uri.parse('${AppConfig.supabaseUrl}/rest/v1/factures'),
+        headers: {..._apiHeaders, 'Prefer': 'return=minimal'},
+        body: utf8.encode(jsonEncode(payload)),
+      );
+      if (res.statusCode >= 200 && res.statusCode < 300) return null;
+      final match = RegExp(r"Could not find the '([^']+)' column").firstMatch(res.body);
+      final column = match?.group(1);
+      if (column == null || !payload.containsKey(column)) {
+        return res.body.length > 180 ? res.body.substring(0, 180) : res.body;
+      }
+      payload.remove(column);
+    }
+    return 'La facture n\'a pas été enregistrée.';
+  }
+
+  Future<void> _enregistrerFactures(List<Map<String, dynamic>> clients, String objet, double ht) async {
+    var ok = 0;
+    String? error;
+    final emission = DateTime.now();
+    final echeance = emission.add(const Duration(days: 30));
+    for (var index = 0; index < clients.length; index++) {
+      final client = clients[index];
+      final numero = 'FAC-${emission.year}-${emission.millisecondsSinceEpoch}-$index';
+      final id = (client['id'] ?? '').toString();
+      final body = <String, dynamic>{
+        'numero_facture': numero,
+        'client_nom': _clientLabel(client),
+        'client_email': (client['email'] ?? '').toString(),
+        'montant_ht': ht,
+        'montant_tva': ht * 0.16,
+        'montant_ttc': ht * 1.16,
+        'montant_total': ht * 1.16,
+        'devise': 'USD',
+        'statut': 'en_attente',
+        'date_emission': emission.toIso8601String().split('T').first,
+        'date_echeance': echeance.toIso8601String().split('T').first,
+        'mode_paiement': 'virement',
+        'objet': objet,
+      };
+      if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) body['client_id'] = id;
+      final failure = await _postFacture(body);
+      if (failure == null) {
+        ok++;
+      } else {
+        error = failure;
+      }
+    }
+    await _loadFinanceData();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok > 0 ? '$ok facture(s) normalisée(s) enregistrée(s).' : 'Aucune facture enregistrée. ${error ?? ''}'),
+        backgroundColor: ok > 0 ? AppConfig.successGreen : AppConfig.dangerRed,
+      ),
+    );
+  }
+
+  void _previewFacture(Map<String, dynamic> client, String objet, double ht) {
+    final now = DateTime.now();
+    final numero = 'FAC-${now.year}-${now.millisecondsSinceEpoch.toString().substring(7)}';
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Facture · ${_clientLabel(client)}'),
+        content: SizedBox(
+          width: 680,
+          child: SingleChildScrollView(
+            child: FactureNormalisee(
+              numero: numero,
+              etablissement: _etablissement,
+              logo: _logo,
+              documents: _documents,
+              client: _clientLabel(client),
+              email: (client['email'] ?? '').toString(),
+              objet: objet,
+              montantHt: ht,
+              emission: now,
+              echeance: now.add(const Duration(days: 30)),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Fermer')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await _enregistrerFactures([client], objet, ht);
+            },
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showFacturesDialog() {
+    final objetCtrl = TextEditingController(text: 'Prestations et fournitures JBF');
+    final montantCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Factures normalisées'),
+        content: SizedBox(
+          width: 640,
+          height: 460,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(_etablissement, style: const TextStyle(fontWeight: FontWeight.w800, color: AppConfig.brandPink)),
+              Text('${_factures.length} facture(s) déjà émise(s). ${_documents.length} document(s) d\'entreprise repris en tête de chaque facture.', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+              const SizedBox(height: 8),
+              TextField(controller: objetCtrl, decoration: const InputDecoration(labelText: 'Désignation commune')),
+              TextField(controller: montantCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Montant HT (USD)')),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () {
+                    final ht = double.tryParse(montantCtrl.text.replaceAll(',', '.')) ?? 0;
+                    if (ht <= 0 || _clients.isEmpty) return;
+                    Navigator.of(ctx).pop();
+                    _enregistrerFactures(_clients, objetCtrl.text.trim(), ht);
+                  },
+                  child: Text('Facturer les ${_clients.length} clients'),
+                ),
+              ),
+              const Divider(),
+              Expanded(
+                child: _clients.isEmpty
+                    ? const Center(child: Text('Aucun client trouvé.'))
+                    : ListView.separated(
+                        itemCount: _clients.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, index) {
+                          final client = _clients[index];
+                          return ListTile(
+                            title: Text(_clientLabel(client)),
+                            subtitle: Text((client['email'] ?? '').toString()),
+                            trailing: TextButton(
+                              onPressed: () {
+                                final ht = double.tryParse(montantCtrl.text.replaceAll(',', '.')) ?? 0;
+                                if (ht <= 0) return;
+                                Navigator.of(ctx).pop();
+                                _previewFacture(client, objetCtrl.text.trim(), ht);
+                              },
+                              child: const Text('Aperçu'),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Fermer'))],
+      ),
+    );
   }
 
   void _showAddEcritureDialog() {
@@ -415,59 +690,65 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
         children: [
           // Header Bar
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             color: Colors.white,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Gestion Financière & Trésorerie JBF',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppConfig.blackText),
-                      ),
-                      Text(
-                        'Écritures comptables, catégorisation des dépenses, facturation et génération de reçus clients',
-                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-                      ),
-                    ],
-                  ),
-                ),
-                ElevatedButton.icon(
-                  onPressed: _showGenerateReceiptDialog,
-                  icon: const Icon(Icons.receipt_long, size: 18),
-                  label: const Text('Émettre un Reçu Client'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppConfig.successGreen,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                ElevatedButton.icon(
-                  onPressed: _showAddEcritureDialog,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Nouvelle Écriture'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppConfig.brandPink,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < 860;
+                final actions = Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: _showFacturesDialog,
+                      icon: const Icon(Icons.description, size: 18),
+                      label: const Text('Factures clients'),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E293B)),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _showGenerateReceiptDialog,
+                      icon: const Icon(Icons.receipt_long, size: 18),
+                      label: const Text('Émettre un reçu'),
+                      style: ElevatedButton.styleFrom(backgroundColor: AppConfig.successGreen),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _showAddEcritureDialog,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Écriture'),
+                      style: ElevatedButton.styleFrom(backgroundColor: AppConfig.brandPink),
+                    ),
+                  ],
+                );
+                final title = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Gestion financière', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppConfig.blackText)),
+                    Text('Factures normalisées, reçus et écritures', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                  ],
+                );
+                if (narrow) {
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 12), actions]);
+                }
+                return Row(children: [Expanded(child: title), actions]);
+              },
             ),
           ),
 
           // KPI Cards Banner
           Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(
-              children: [
-                _buildKpiCard('Total Recettes Clients', '${_totalRecettes.toStringAsFixed(0)} USD', AppConfig.successGreen, Icons.trending_up),
-                const SizedBox(width: 16),
-                _buildKpiCard('Total Dépenses Opérationnelles', '${_totalDepenses.toStringAsFixed(0)} USD', Colors.orange.shade800, Icons.trending_down),
-                const SizedBox(width: 16),
-                _buildKpiCard('Solde Net Trésorerie', '${(_totalRecettes - _totalDepenses).toStringAsFixed(0)} USD', AppConfig.brandPink, Icons.account_balance),
-              ],
+            padding: const EdgeInsets.all(16),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cards = [
+                  _buildKpiCard('Recettes', '${_totalRecettes.toStringAsFixed(0)} USD', AppConfig.successGreen, Icons.trending_up),
+                  _buildKpiCard('Dépenses', '${_totalDepenses.toStringAsFixed(0)} USD', Colors.orange.shade800, Icons.trending_down),
+                  _buildKpiCard('Solde', '${(_totalRecettes - _totalDepenses).toStringAsFixed(0)} USD', AppConfig.brandPink, Icons.account_balance),
+                ];
+                if (constraints.maxWidth < 760) {
+                  return Column(children: [for (final card in cards) Padding(padding: const EdgeInsets.only(bottom: 8), child: card)]);
+                }
+                return Row(children: [for (var i = 0; i < cards.length; i++) ...[if (i > 0) const SizedBox(width: 12), Expanded(child: cards[i])]]);
+              },
             ),
           ),
 
@@ -484,10 +765,10 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
                         itemBuilder: (context, i) {
                           final e = _ecritures[i];
                           final isRecette = e['type_operation'] == 'recette_client';
-                          final tiers = e['tiers_nom'] ?? 'Tiers';
+                          final tiers = e['tiers_concerne'] ?? e['tiers_nom'] ?? e['libelle'] ?? 'Tiers';
                           final montant = e['montant'] ?? 0;
-                          final date = e['date_ecriture'] ?? '';
-                          final numPiece = e['numero_ecriture'] ?? '';
+                          final date = e['date_operation'] ?? e['date_ecriture'] ?? '';
+                          final numPiece = e['numero_piece'] ?? e['numero_ecriture'] ?? '';
 
                           return Container(
                             padding: const EdgeInsets.all(14),
@@ -537,9 +818,9 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
   }
 
   Widget _buildKpiCard(String title, String val, Color color, IconData icon) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(18),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
@@ -563,7 +844,6 @@ class _FinanceScreenState extends State<FinanceScreen> with SingleTickerProvider
             ),
           ],
         ),
-      ),
     );
   }
 }

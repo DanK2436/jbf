@@ -665,7 +665,7 @@
               <span class="contact-card-type">Email Officiel Entreprise</span>
             </div>
             <div class="contact-val-text">
-              <div><a href="mailto:bintijudith104@gmail.com">bintijudith104@gmail.com</a></div>
+              <div><a class="cms-contact-email" href="mailto:bintijudith104@gmail.com">bintijudith104@gmail.com</a></div>
               <div style="font-size:0.84rem; opacity:0.9; margin-top:2px;">Devis, Assistance &amp; Partenariats RDC</div>
             </div>
           </div>
@@ -679,8 +679,8 @@
               <span class="contact-card-type">WhatsApp Officiel &amp; Appels Directs</span>
             </div>
             <div class="contact-val-text">
-              <div><a href="https://wa.me/243970349724" target="_blank" rel="noopener noreferrer">WhatsApp : +243 970 349 724</a></div>
-              <div style="font-size:0.88rem; opacity:0.95; margin-top:4px;"><a href="tel:+243822357053">Appels Normaux : +243 822 357 053</a></div>
+              <div><a class="cms-contact-whatsapp" href="https://wa.me/243970349724" target="_blank" rel="noopener noreferrer">WhatsApp : +243 970 349 724</a></div>
+              <div style="font-size:0.88rem; opacity:0.95; margin-top:4px;"><a class="cms-contact-appels" href="tel:+243822357053">Appels Normaux : +243 822 357 053</a></div>
             </div>
           </div>
 
@@ -693,7 +693,7 @@
               <span class="contact-card-type">Implantations &amp; Siège Social</span>
             </div>
             <div class="contact-val-text" style="font-size: 0.85rem; font-weight: 500;">
-              <p><strong style="color: #fff;">Siège Social :</strong> Lubumbashi, Haut-Katanga, RDC</p>
+              <p class="cms-contact-adresse"><strong style="color: #fff;">Siège Social :</strong> Lubumbashi, Haut-Katanga, RDC</p>
               <p style="margin-top: 3px;"><strong style="color: #fff;">Agence Lualaba :</strong> Kolwezi</p>
               <p style="margin-top: 3px;"><strong style="color: #fff;">Bureau de Liaison :</strong> Kinshasa, Gombe</p>
             </div>
@@ -706,7 +706,7 @@
       </div>
 
       <!-- Right Form Panel -->
-      <div class="contact-form-panel">
+      <div class="contact-form-panel" data-cms-section="formulaire_devis_public">
         <h2 class="contact-form-title">Demande de Cotation &amp; Devis</h2>
         <p class="contact-form-sub">Transmettez vos besoins techniques. Nos ingénieurs vous répondent avec une proposition chiffrée sous 24h.</p>
 
@@ -802,6 +802,33 @@
 
     </div>
 
+  </div>
+</section>
+
+<section class="contact-main-section" id="contact-client-hub" style="padding-top:0;">
+  <div class="container">
+    <div class="contact-split-grid">
+      <div class="contact-form-panel" style="display:flex;flex-direction:column;min-height:420px;">
+        <h2 class="contact-form-title">Chat de devis</h2>
+        <p class="contact-form-sub">Entrez l'email utilisé pour la demande. Quand l'administration accepte le devis, la conversation s'ouvre ici.</p>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input type="email" id="quoteChatEmail" class="fc-input" placeholder="Email de la demande" style="flex:1;">
+          <button type="button" class="btn btn-pink btn-sm" onclick="loadPublicQuoteChat()">Voir</button>
+        </div>
+        <div id="publicQuoteChatLog" style="flex:1;overflow:auto;min-height:220px;background:#fff;border-radius:12px;padding:12px;"></div>
+        <form onsubmit="sendPublicQuoteChat(event)" style="display:flex;gap:8px;margin-top:12px;">
+          <input type="text" id="publicQuoteChatInput" class="fc-input" placeholder="Votre message à la direction" style="flex:1;" required>
+          <button type="submit" class="btn btn-pink">Envoyer</button>
+        </form>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <a class="btn btn-pink" href="https://wa.me/243970349724" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;">
+          WhatsApp +243 970 349 724
+        </a>
+        <a class="btn btn-outline-pink" href="../JBF Client/service-client.html">Service client</a>
+        <a class="btn btn-outline-pink" href="../JBF Client/contact.html">Espace contact client</a>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -968,34 +995,45 @@ async function submitContact(e) {
   submitBtn.textContent = "Envoi de votre demande en cours...";
 
   try {
-    if (supabaseClient) {
-      const { data, error } = await supabaseClient
-        .from('demandes_devis')
-        .insert([{
-          nom: nom,
-          societe: entreprise,
-          email: email,
-          telephone: tel,
-          services: [service],
-          localite: province,
-          message: msg,
-          statut: 'nouveau'
-        }]);
-
-      if (error) throw error;
+    const payload = {
+      nom: nom,
+      client_nom: nom,
+      societe: entreprise,
+      client_societe: entreprise,
+      email: email,
+      client_email: email,
+      telephone: tel,
+      client_telephone: tel,
+      services: [service],
+      prestation: service,
+      localite: province,
+      province: province,
+      message: msg,
+      details_besoin: msg,
+      statut: 'nouveau'
+    };
+    const res = await fetch(SUPABASE_URL + '/rest/v1/demandes_devis', {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json',
+        Prefer: 'return=representation'
+      },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
     }
 
-    showContactToast("Votre demande de devis a été transmise avec succès à notre direction commerciale. Un chargé d'affaires vous contactera sous 24 heures.");
+    showContactToast("Votre demande de devis a été transmise à l'administration. Un chargé d'affaires vous contactera sous 24 heures.");
     document.getElementById('contactForm').reset();
     document.getElementById('contactService')?.dispatchEvent(new Event('change'));
     document.getElementById('contactProvince')?.dispatchEvent(new Event('change'));
 
   } catch (err) {
     console.error("Erreur enregistrement devis:", err);
-    showContactToast("Votre demande a été enregistrée. Notre équipe commerciale vous répondra sous 24h.");
-    document.getElementById('contactForm').reset();
-    document.getElementById('contactService')?.dispatchEvent(new Event('change'));
-    document.getElementById('contactProvince')?.dispatchEvent(new Event('change'));
+    showContactToast("La demande n'a pas pu être envoyée à l'administration. Réessayez dans un instant.", true);
   } finally {
     submitBtn.disabled = false;
     submitBtn.textContent = "Envoyer ma Demande de Devis (Réponse sous 24h) →";
@@ -1186,6 +1224,80 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 });
+
+function publicQuoteEmail() {
+  const typed = (document.getElementById('quoteChatEmail')?.value || document.getElementById('contactEmail')?.value || '').trim().toLowerCase();
+  return typed;
+}
+
+async function loadPublicQuoteChat() {
+  const box = document.getElementById('publicQuoteChatLog');
+  const email = publicQuoteEmail();
+  if (!box) return;
+  if (!email) {
+    box.innerHTML = '<p>Indiquez l\'email de la demande de devis.</p>';
+    return;
+  }
+  const canal = 'client_' + email;
+  try {
+    const res = await fetch(SUPABASE_URL + '/rest/v1/messages_chat?canal_type=eq.' + encodeURIComponent(canal) + '&order=created_at.asc', {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY }
+    });
+    const rows = res.ok ? await res.json() : [];
+    if (!Array.isArray(rows) || !rows.length) {
+      box.innerHTML = '<p>Aucun message pour le moment. La conversation s\'ouvre ici dès que le devis est accepté.</p>';
+      return;
+    }
+    box.innerHTML = rows.map((row) => {
+      const who = row.expediteur_nom || 'JBF';
+      const text = String(row.message || '').replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+      return '<p><strong>' + who + '</strong><br>' + text + '</p>';
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  } catch (_) {
+    box.innerHTML = '<p>Impossible de charger la conversation.</p>';
+  }
+}
+
+async function sendPublicQuoteChat(event) {
+  event.preventDefault();
+  const email = publicQuoteEmail();
+  const input = document.getElementById('publicQuoteChatInput');
+  const text = (input?.value || '').trim();
+  if (!email || !text) {
+    showContactToast('Indiquez votre email puis votre message.', true);
+    return;
+  }
+  const name = (document.getElementById('contactName')?.value || email).trim();
+  await fetch(SUPABASE_URL + '/rest/v1/messages_chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+      Prefer: 'return=minimal'
+    },
+    body: JSON.stringify({
+      canal_type: 'client_' + email,
+      expediteur_id: email,
+      expediteur_nom: name,
+      expediteur_avatar: 'CLI',
+      section_nom: 'Devis',
+      message: text,
+      created_at: new Date().toISOString()
+    })
+  });
+  input.value = '';
+  loadPublicQuoteChat();
+}
+
+const contactEmailField = document.getElementById('contactEmail');
+if (contactEmailField) {
+  contactEmailField.addEventListener('change', () => {
+    const target = document.getElementById('quoteChatEmail');
+    if (target && !target.value) target.value = contactEmailField.value;
+  });
+}
 
 const navbar = document.getElementById('navbar');
 window.addEventListener('scroll', () => navbar.classList.toggle('scrolled', window.scrollY > 60));

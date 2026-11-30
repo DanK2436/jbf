@@ -44,9 +44,11 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
     if (clientId.isNotEmpty || clientEmail.isNotEmpty) {
       setState(() => _isLoading = true);
       try {
-        final queryParams = clientId.isNotEmpty && clientEmail.isNotEmpty
-            ? 'canal_type=in.(client_$clientId,client_$clientEmail)'
-            : (clientId.isNotEmpty ? 'canal_type=eq.client_$clientId' : 'canal_type=eq.client_$clientEmail');
+        final emailCanal = clientEmail.trim().isEmpty ? '' : 'client_${clientEmail.trim().toLowerCase()}';
+        final idCanal = clientId.isEmpty ? '' : 'client_$clientId';
+        final queryParams = emailCanal.isNotEmpty && idCanal.isNotEmpty && emailCanal != idCanal
+            ? 'or=(canal_type.eq.${Uri.encodeComponent(emailCanal)},canal_type.eq.${Uri.encodeComponent(idCanal)})'
+            : 'canal_type=eq.${Uri.encodeComponent(emailCanal.isNotEmpty ? emailCanal : idCanal)}';
 
         final res = await http.get(
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?$queryParams&order=created_at.asc'),
@@ -124,7 +126,9 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
     if (text.isEmpty) return;
 
     final clientId = widget.client?.id ?? 'client-local';
+    final clientEmail = (widget.client?.email ?? '').trim().toLowerCase();
     final clientName = widget.client?.companyName ?? widget.client?.fullName ?? 'Client Partenaire';
+    final canal = clientEmail.isNotEmpty ? 'client_$clientEmail' : 'client_$clientId';
     final now = DateTime.now();
     final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
@@ -159,7 +163,8 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
           'expediteur_id': clientId,
           'expediteur_nom': clientName,
           'expediteur_avatar': 'CLI',
-          'canal_type': 'client_$clientId',
+          'canal_type': canal,
+          'section_nom': widget.client?.companyName ?? 'Client',
           'message': text,
           'created_at': now.toIso8601String(),
         }),
@@ -179,6 +184,27 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
             _saveLocalChat();
           }
         }
+      }
+      final idCanal = 'client_$clientId';
+      if (clientEmail.isNotEmpty && idCanal != canal) {
+        await http.post(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat'),
+          headers: {
+            'apikey': AppConfig.supabaseAnonKey,
+            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal',
+          },
+          body: jsonEncode({
+            'expediteur_id': clientId,
+            'expediteur_nom': clientName,
+            'expediteur_avatar': 'CLI',
+            'canal_type': idCanal,
+            'section_nom': widget.client?.companyName ?? 'Client',
+            'message': text,
+            'created_at': now.toIso8601String(),
+          }),
+        ).timeout(const Duration(seconds: 6));
       }
     } catch (_) {}
   }
@@ -341,24 +367,22 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
               color: Colors.white,
               border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Assistance Client & Live Chat Dédié',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppConfig.blackText),
-                      ),
-                      Text(
-                        'Interlocuteur direct : Direction Technique & Chefs de Projet JBF Service RDC',
-                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-                      ),
-                    ],
-                  ),
-                ),
-                TabBar(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final title = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Assistance Client & Live Chat Dédié',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppConfig.blackText),
+                    ),
+                    Text(
+                      'Interlocuteur direct : Direction Technique & Chefs de Projet JBF Service RDC',
+                      style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                    ),
+                  ],
+                );
+                final tabs = TabBar(
                   controller: _tabController,
                   isScrollable: true,
                   indicatorColor: AppConfig.brandPink,
@@ -369,8 +393,20 @@ class _SupportScreenState extends State<SupportScreen> with SingleTickerProvider
                     Tab(icon: Icon(Icons.chat), text: 'Messagerie Directe'),
                     Tab(icon: Icon(Icons.phone_in_talk), text: 'Lignes Directes & WhatsApp'),
                   ],
-                ),
-              ],
+                );
+                if (constraints.maxWidth < 720) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [title, tabs],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: title),
+                    tabs,
+                  ],
+                );
+              },
             ),
           ),
 

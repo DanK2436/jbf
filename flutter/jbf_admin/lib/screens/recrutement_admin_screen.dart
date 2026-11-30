@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -23,6 +25,99 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
   void initState() {
     super.initState();
     _loadAllData();
+  }
+
+  Future<void> _openStoredFile(String raw, {String label = 'document'}) async {
+    final value = raw.trim();
+    if (value.isEmpty || value == 'cv-televerse-jbf.pdf') {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aucun fichier n\'a été joint à cette candidature.')),
+      );
+      return;
+    }
+
+    if (value.startsWith('http://') || value.startsWith('https://')) {
+      final uri = Uri.parse(value);
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      return;
+    }
+
+    if (!value.startsWith('data:') || !value.contains(',')) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ce $label n\'est pas un fichier ouvrable : $value')),
+      );
+      return;
+    }
+
+    final comma = value.indexOf(',');
+    final header = value.substring(0, comma).toLowerCase();
+    final bytes = base64Decode(value.substring(comma + 1));
+    var ext = 'bin';
+    if (header.contains('pdf')) {
+      ext = 'pdf';
+    } else if (header.contains('png')) {
+      ext = 'png';
+    } else if (header.contains('jpeg') || header.contains('jpg')) {
+      ext = 'jpg';
+    } else if (header.contains('wordprocessingml')) {
+      ext = 'docx';
+    } else if (header.contains('msword')) {
+      ext = 'doc';
+    }
+
+    if (kIsWeb) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ouverture du fichier disponible dans l\'application Windows ou mobile.')),
+      );
+      return;
+    }
+
+    final file = File('${Directory.systemTemp.path}${Platform.pathSeparator}jbf-$label-${DateTime.now().millisecondsSinceEpoch}.$ext');
+    await file.writeAsBytes(bytes, flush: true);
+
+    if (Platform.isWindows) {
+      await Process.run('cmd', ['/c', 'start', '', file.path], runInShell: true);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', [file.path]);
+    } else if (Platform.isLinux) {
+      await Process.run('xdg-open', [file.path]);
+    } else {
+      final opened = await launchUrl(file.uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Fichier enregistré : ${file.path}')),
+        );
+      }
+    }
+  }
+
+  List<Map<String, String>> _extraFiles(dynamic raw) {
+    if (raw == null) return [];
+    dynamic decoded = raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        decoded = jsonDecode(raw);
+      } catch (_) {
+        return [
+          {'nom': 'Justificatif', 'data': raw}
+        ];
+      }
+    }
+    if (decoded is! List) return [];
+    final files = <Map<String, String>>[];
+    for (final item in decoded) {
+      if (item is String && item.trim().isNotEmpty) {
+        files.add({'nom': 'Justificatif', 'data': item});
+      } else if (item is Map) {
+        final data = (item['data'] ?? item['url'] ?? item['cv_url'] ?? '').toString();
+        if (data.isEmpty) continue;
+        files.add({'nom': (item['nom'] ?? 'Justificatif').toString(), 'data': data});
+      }
+    }
+    return files;
   }
 
   Future<void> _loadAllData() async {
@@ -465,7 +560,8 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
                           final domaine = c['domaine_expertise'] ?? 'Général';
                           final exp = c['annees_experience'] ?? 0;
                           final statut = (c['statut'] ?? 'en_attente').toString();
-                          final cvUrl = c['cv_url'] ?? '';
+                          final cvUrl = (c['cv_url'] ?? '').toString();
+                          final extras = _extraFiles(c['diplomes_attestations_urls']);
 
                           Color badgeBg = Colors.grey.shade100;
                           Color badgeText = Colors.grey.shade800;
@@ -533,23 +629,23 @@ class _RecrutementAdminScreenState extends State<RecrutementAdminScreen> {
                                 ),
                                 Row(
                                   children: [
-                                    if (cvUrl.isNotEmpty)
+                                    if (cvUrl.isNotEmpty && cvUrl != 'cv-televerse-jbf.pdf')
                                       ElevatedButton.icon(
-                                        onPressed: () async {
-                                          if (cvUrl.startsWith('data:')) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(content: Text('CV transmis au format binaire sécurisé.')),
-                                            );
-                                          } else {
-                                            final uri = Uri.parse(cvUrl);
-                                            if (await canLaunchUrl(uri)) launchUrl(uri);
-                                          }
-                                        },
+                                        onPressed: () => _openStoredFile(cvUrl, label: 'cv'),
                                         icon: const Icon(Icons.picture_as_pdf, size: 15),
-                                        label: const Text('Consulter CV'),
+                                        label: const Text('Ouvrir le CV'),
                                         style: ElevatedButton.styleFrom(
                                           backgroundColor: Colors.grey.shade800,
                                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                        ),
+                                      ),
+                                    for (var i = 0; i < extras.length; i++)
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 6),
+                                        child: OutlinedButton.icon(
+                                          onPressed: () => _openStoredFile(extras[i]['data'] ?? '', label: 'piece-${i + 1}'),
+                                          icon: const Icon(Icons.attach_file, size: 15),
+                                          label: Text(extras.length == 1 ? 'Pièce jointe' : 'Pièce ${i + 1}'),
                                         ),
                                       ),
                                     const SizedBox(width: 8),

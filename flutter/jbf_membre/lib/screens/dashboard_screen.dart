@@ -18,6 +18,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final _supabase = SupabaseService();
   bool _isLoading = true;
   List<MembreMission> _missions = [];
+  int _congesEnAttente = 0;
+  int _pointagesMois = 0;
+
+  bool _missionPourMoi(MembreMission m) {
+    final name = widget.user.fullName.trim().toLowerCase();
+    final id = widget.user.id.trim().toLowerCase();
+    final mat = widget.user.matricule.trim().toLowerCase();
+    final chef = m.chefEquipe.trim().toLowerCase();
+    final desc = m.description.toLowerCase();
+    if (id.isNotEmpty && chef == id) return true;
+    if (mat.isNotEmpty && (chef == mat || chef.contains(mat) || desc.contains(mat))) return true;
+    if (name.isNotEmpty && (chef.contains(name) || desc.contains(name))) return true;
+    return false;
+  }
 
   @override
   void initState() {
@@ -27,11 +41,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
-    final mList = await _supabase.fetchMissions(agentNom: widget.user.fullName);
+    final results = await Future.wait([
+      _supabase.fetchMissions(agentNom: widget.user.fullName, agentId: widget.user.id, agentMatricule: widget.user.matricule),
+      _supabase.countPendingLeaves(agentNom: widget.user.fullName, membreId: widget.user.id),
+      _supabase.countPointagesThisMonth(matricule: widget.user.matricule, agentNom: widget.user.fullName),
+    ]);
 
     if (!mounted) return;
+    final all = results[0] as List<MembreMission>;
     setState(() {
-      _missions = mList;
+      _missions = all.where(_missionPourMoi).toList();
+      _congesEnAttente = results[1] as int;
+      _pointagesMois = results[2] as int;
       _isLoading = false;
     });
   }
@@ -174,17 +195,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: AppConfig.successGreen,
                 );
                 final kpi3 = _buildKpiCard(
-                  title: 'Solde Congés Payés',
-                  value: '${widget.user.soldeConges} j',
-                  sub: 'Jours RH disponibles',
+                  title: widget.user.soldeCongesRenseigne ? 'Solde Congés Payés' : 'Congés en attente',
+                  value: widget.user.soldeCongesRenseigne ? '${widget.user.soldeConges} j' : '$_congesEnAttente',
+                  sub: widget.user.soldeCongesRenseigne ? 'Jours enregistrés au profil' : 'Demandes non traitées',
                   icon: Icons.beach_access_outlined,
                   color: Colors.blue.shade700,
                 );
                 final kpi4 = _buildKpiCard(
-                  title: 'Sécurité & QHSE',
-                  value: '100%',
-                  sub: 'Zéro accident RDC',
-                  icon: Icons.shield_outlined,
+                  title: 'Pointages du mois',
+                  value: '$_pointagesMois',
+                  sub: 'Entrées enregistrées',
+                  icon: Icons.schedule_outlined,
                   color: Colors.amber.shade800,
                 );
 
@@ -257,21 +278,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         items: [
                           PieChartItem(
                             label: 'Missions en Cours',
-                            value: missionsEnCours > 0 ? missionsEnCours.toDouble() : 3.0,
+                            value: missionsEnCours.toDouble(),
                             color: AppConfig.brandPink,
                           ),
                           PieChartItem(
                             label: 'Missions Réalisées',
-                            value: missionsTerminees > 0 ? missionsTerminees.toDouble() : 5.0,
+                            value: missionsTerminees.toDouble(),
                             color: AppConfig.successGreen,
                           ),
                           PieChartItem(
                             label: 'Planifiées / À venir',
-                            value: missionsPlanifiees > 0 ? missionsPlanifiees.toDouble() : 2.0,
+                            value: missionsPlanifiees.toDouble(),
                             color: Colors.amber.shade700,
                           ),
                         ],
-                        centerTitle: totalMissions > 0 ? '$totalMissions' : '10',
+                        centerTitle: '$totalMissions',
                         centerSubtitle: 'MISSIONS',
                         chartRadius: 60,
                         strokeWidth: 18,
@@ -383,7 +404,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       padding: EdgeInsets.symmetric(vertical: 24),
                       child: Center(
                         child: Text(
-                          'Aucune mission affectée pour l\'instant.',
+                          'Aucune mission ne vous est affectée pour l\'instant.',
                           style: TextStyle(color: Colors.grey),
                         ),
                       ),

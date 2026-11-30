@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Contact — JBF Client</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="css/client.css">
+  <style>
+    .contact-hub {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .contact-chat {
+      background: #fff;
+      border: 1px solid var(--border, #e8e8ee);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      min-height: 520px;
+      overflow: hidden;
+    }
+    .contact-chat-head, .contact-side-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border, #eee);
+    }
+    .contact-chat-log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #fafafa;
+      min-height: 320px;
+    }
+    .contact-bubble {
+      max-width: 82%;
+      padding: 10px 14px;
+      border-radius: 14px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    .contact-bubble.me { align-self: flex-end; background: var(--brand-pink, #e6007e); color: #fff; }
+    .contact-bubble.them { align-self: flex-start; background: #fff; border: 1px solid #eee; }
+    .contact-bubble small { display: block; opacity: 0.75; font-size: 0.72rem; margin-top: 4px; }
+    .contact-chat-form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #eee; }
+    .contact-chat-form input { flex: 1; border-radius: 24px; }
+    .contact-actions { display: flex; flex-direction: column; gap: 12px; }
+    .contact-action {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      text-decoration: none;
+      color: inherit;
+      background: #fff;
+      border: 1px solid var(--border, #eee);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .contact-action i { font-size: 1.4rem; color: var(--brand-pink, #e6007e); }
+    .contact-action.wa i { color: #128C7E; }
+    @media (max-width: 900px) {
+      .contact-hub { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<div class="client-layout">
+  <aside class="client-sidebar">
+    <div class="sidebar-header">
+      <div class="logo-box"><img src="../assets/logo.png" alt="JBF Service" class="client-brand-logo" style="max-height: 38px; width: auto; object-fit: contain;"></div>
+      <div class="brand-text">
+        <h2>JBF CLIENT</h2>
+        <span>Espace Partenaire RDC</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-title">Pilotage Compte</div>
+      <a href="dashboard.html" class="nav-item">
+        <i class="bi bi-grid-1x2-fill"></i>
+        <span>Tableau de Bord</span>
+      </a>
+      <a href="devis.html" class="nav-item">
+        <i class="bi bi-file-earmark-text-fill"></i>
+        <span>Mes Devis & Commandes</span>
+      </a>
+      <a href="missions.html" class="nav-item">
+        <i class="bi bi-geo-alt-fill"></i>
+        <span>Suivi des Chantiers</span>
+      </a>
+      <div class="nav-section-title">Comptabilité & Documents</div>
+      <a href="factures.html" class="nav-item">
+        <i class="bi bi-receipt-cutoff"></i>
+        <span>Factures & Devis Validés</span>
+      </a>
+      <div class="nav-section-title">Relation Client</div>
+      <a href="contact.html" class="nav-item active">
+        <i class="bi bi-chat-dots-fill"></i>
+        <span>Contact</span>
+      </a>
+      <a href="service-client.html" class="nav-item">
+        <i class="bi bi-headset"></i>
+        <span>Service Client & Support</span>
+      </a>
+      <a href="avis.html" class="nav-item">
+        <i class="bi bi-star-fill"></i>
+        <span>Mes Évaluations</span>
+      </a>
+      <div class="nav-section-title">Configuration</div>
+      <a href="profil.html" class="nav-item">
+        <i class="bi bi-building"></i>
+        <span>Profil Entreprise</span>
+      </a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="client-user-pill">
+        <div class="user-avatar client-user-avatar">CL</div>
+        <div class="user-info">
+          <div class="name client-company-name">Mon Entreprise</div>
+          <div class="role client-user-name">Responsable Client</div>
+        </div>
+      </div>
+      <button class="btn-logout" onclick="window.clientCore.logoutClient()"><i class="bi bi-box-arrow-right"></i></button>
+    </div>
+  </aside>
+
+  <div class="client-main">
+    <header class="client-topbar">
+      <div class="topbar-left">
+        <button class="btn-menu-toggle" id="btnMenuToggle"><i class="bi bi-list"></i></button>
+        <div class="page-title"><h1>Contact, devis et service client</h1></div>
+      </div>
+      <div class="topbar-right">
+        <button class="btn btn-whatsapp-direct" type="button" onclick="window.clientCore.openWhatsAppDirect('Contact depuis mon espace client — devis et assistance.')">
+          <i class="bi bi-whatsapp"></i> <span>WhatsApp</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="client-content">
+      <div class="contact-hub">
+        <section class="contact-chat">
+          <div class="contact-chat-head">
+            <div>
+              <strong>Chat de devis</strong>
+              <div style="font-size:0.78rem;color:var(--text-muted);">Même conversation que l'administration ouvre quand votre devis est accepté.</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" onclick="loadQuoteChat()" title="Actualiser"><i class="bi bi-arrow-clockwise"></i></button>
+          </div>
+          <div id="quoteChatLog" class="contact-chat-log">
+            <div style="margin:auto;color:var(--text-muted);">Chargement de la conversation…</div>
+          </div>
+          <form class="contact-chat-form" onsubmit="sendQuoteChat(event)">
+            <input id="quoteChatInput" class="form-control" type="text" placeholder="Écrire à la direction au sujet de votre devis…" required autocomplete="off">
+            <button class="btn btn-primary" type="submit"><i class="bi bi-send-fill"></i></button>
+          </form>
+        </section>
+
+        <div class="contact-actions">
+          <a class="contact-action wa" href="#" onclick="window.clientCore.openWhatsAppDirect('Bonjour, je souhaite un échange WhatsApp sur mon devis.'); return false;">
+            <i class="bi bi-whatsapp"></i>
+            <div>
+              <strong>WhatsApp</strong>
+              <div style="font-size:0.8rem;color:var(--text-muted);">+243 970 349 724 — direction commerciale</div>
+            </div>
+          </a>
+          <a class="contact-action" href="service-client.html">
+            <i class="bi bi-headset"></i>
+            <div>
+              <strong>Service client</strong>
+              <div style="font-size:0.8rem;color:var(--text-muted);">Tickets, permanence et assistance chantier</div>
+            </div>
+          </a>
+          <a class="contact-action" href="devis.html">
+            <i class="bi bi-file-earmark-text-fill"></i>
+            <div>
+              <strong>Mes devis</strong>
+              <div style="font-size:0.8rem;color:var(--text-muted);">Suivre une demande ou en ouvrir une nouvelle</div>
+            </div>
+          </a>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/config.js"></script>
+<script src="js/client-core.js"></script>
+<script>
+  function quoteCanal() {
+    const session = window.clientCore.getClientSession() || {};
+    const email = String(session.email || '').trim().toLowerCase();
+    const id = String(session.id || '').trim();
+    return email ? 'client_' + email : (id ? 'client_' + id : '');
+  }
+
+  function renderQuoteChat(rows) {
+    const box = document.getElementById('quoteChatLog');
+    if (!rows.length) {
+      box.innerHTML = '<div style="margin:auto;text-align:center;color:var(--text-muted);">Aucun message pour le moment. La direction ouvre cette conversation dès qu\'un devis est accepté.</div>';
+      return;
+    }
+    box.innerHTML = rows.map((row) => {
+      const mine = String(row.expediteur_id || '') !== 'admin' && !String(row.expediteur_nom || '').includes('Direction');
+      const time = row.created_at ? new Date(row.created_at).toLocaleString('fr-FR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' }) : '';
+      return '<div class="contact-bubble ' + (mine ? 'me' : 'them') + '"><div>' +
+        String(row.message || '').replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])) +
+        '</div><small>' + (mine ? 'Vous' : (row.expediteur_nom || 'JBF')) + ' · ' + time + '</small></div>';
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadQuoteChat() {
+    const canal = quoteCanal();
+    const box = document.getElementById('quoteChatLog');
+    if (!canal) {
+      box.innerHTML = '<div style="margin:auto;">Connectez-vous pour voir le chat de votre devis.</div>';
+      return;
+    }
+    const cfg = window.JBF_CLIENT_CONFIG || {};
+    try {
+      const res = await fetch(cfg.SUPABASE_URL + '/rest/v1/messages_chat?canal_type=eq.' + encodeURIComponent(canal) + '&order=created_at.asc', {
+        headers: { apikey: cfg.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + cfg.SUPABASE_ANON_KEY }
+      });
+      const rows = res.ok ? await res.json() : [];
+      renderQuoteChat(Array.isArray(rows) ? rows : []);
+    } catch (_) {
+      box.innerHTML = '<div style="margin:auto;">Impossible de charger la conversation.</div>';
+    }
+  }
+
+  async function sendQuoteChat(event) {
+    event.preventDefault();
+    const input = document.getElementById('quoteChatInput');
+    const text = input.value.trim();
+    const canal = quoteCanal();
+    if (!text || !canal) return;
+    const session = window.clientCore.getClientSession() || {};
+    const cfg = window.JBF_CLIENT_CONFIG || {};
+    input.value = '';
+    await fetch(cfg.SUPABASE_URL + '/rest/v1/messages_chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + cfg.SUPABASE_ANON_KEY,
+        Prefer: 'return=minimal'
+      },
+      body: JSON.stringify({
+        canal_type: canal,
+        expediteur_id: session.id || session.email || 'client-web',
+        expediteur_nom: session.contactName || session.nom || session.email || 'Client',
+        expediteur_avatar: 'CLI',
+        section_nom: session.companyName || session.company || 'Client',
+        message: text,
+        created_at: new Date().toISOString()
+      })
+    });
+    loadQuoteChat();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    loadQuoteChat();
+    setInterval(loadQuoteChat, 12000);
+  });
+</script>
+</body>
+</html>

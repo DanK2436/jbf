@@ -36,10 +36,15 @@
     });
 
     // 1. GESTION DES SECTIONS & COMPOSANTS DÉSACTIVÉS PAR L'ADMIN
-    // Hero 3D Canvas
-    if (configMap['hero_3d_experience'] === 'false') {
-      const heroCanvas = document.getElementById('hero3DCanvas') || document.querySelector('.hero-3d-canvas');
-      if (heroCanvas) heroCanvas.style.display = 'none';
+    // Hero 3D : la valeur admin peut être false, "false" ou 0
+    const hero3dOff = ['false', '0', 'off', 'non'].includes(String(configMap['hero_3d_experience'] || '').trim().toLowerCase());
+    if (hero3dOff) {
+      window.JBF_DISABLE_HERO_3D = true;
+      if (typeof window.jbfStopHero3D === 'function') window.jbfStopHero3D();
+      document.querySelectorAll('#hero3DCanvas, .hero-3d-canvas').forEach((el) => {
+        el.style.display = 'none';
+        el.remove();
+      });
       if (window._hero3DAnimationId) cancelAnimationFrame(window._hero3DAnimationId);
     }
 
@@ -217,7 +222,7 @@
         }
       } catch (_) {}
     }
-  }
+
     if (configMap['cms_custom_elements_json']) {
       try {
         const customElements = JSON.parse(configMap['cms_custom_elements_json']);
@@ -265,6 +270,15 @@
         console.warn('[CMS Sync] Erreur parsing custom elements:', e);
       }
     }
+
+    ['page_cgu_html', 'page_mentions_html', 'page_politique_html', 'page_apropos_html'].forEach((key) => {
+      const raw = (configMap[key] || '').trim();
+      if (!raw) return;
+      const safe = raw.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '');
+      document.querySelectorAll('[data-cms-html="' + key + '"]').forEach((node) => {
+        node.innerHTML = safe;
+      });
+    });
   }
 
   // Lancement automatique au chargement
@@ -280,4 +294,38 @@
     fetchCmsConfig,
     applyCmsConfig,
   };
+
+  function recordVisit() {
+    try {
+      const storage = window.localStorage;
+      let visitor = storage.getItem('jbf_visitor_id');
+      if (!visitor) {
+        visitor = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
+        storage.setItem('jbf_visitor_id', visitor);
+      }
+      const day = new Date().toISOString().slice(0, 10);
+      if (storage.getItem('jbf_visit_day') === day) return;
+      storage.setItem('jbf_visit_day', day);
+      const url = (window.ENV_SUPABASE_URL || 'https://dvzwqxcaiagczyonrhsg.supabase.co') + '/rest/v1/audit_logs';
+      const key = window.ENV_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2endxeGNhaWFnY3p5b25yaHNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk1ODEzNzIsImV4cCI6MjEwNTE1NzM3Mn0.uam5Z-d6SWS9-4Ly9f0ircJPryFJwOXbNp9_alHHl-o';
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          apikey: key,
+          Authorization: 'Bearer ' + key,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal'
+        },
+        body: JSON.stringify({
+          action: 'visite_site',
+          admin_nom: visitor,
+          target: location.pathname,
+          details: { page: location.pathname, jour: day },
+          ip_address: 'site-web'
+        })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  recordVisit();
 })();

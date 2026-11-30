@@ -101,6 +101,34 @@ class _CommunicationCmsScreenState extends State<CommunicationCmsScreen> with Si
               domain: c['section_nom'] ?? c['domaine'] ?? 'Général',
             )).toList();
 
+        try {
+          final msgRes = await http.get(
+            Uri.parse('${AppConfig.supabaseUrl}/rest/v1/messages_chat?select=canal_type,expediteur_nom,expediteur_id&canal_type=like.membre_*&order=created_at.desc&limit=300'),
+            headers: {
+              'apikey': AppConfig.supabaseAnonKey,
+              'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            },
+          ).timeout(const Duration(seconds: 4));
+          if (msgRes.statusCode == 200) {
+            final rows = jsonDecode(msgRes.body) as List<dynamic>;
+            for (final row in rows) {
+              final canal = (row['canal_type'] ?? '').toString();
+              if (!canal.startsWith('membre_')) continue;
+              final key = canal.substring('membre_'.length).trim();
+              if (key.isEmpty) continue;
+              final known = mapped.any((c) => c.id == key || c.email.trim().toLowerCase() == key.toLowerCase());
+              if (known) continue;
+              mapped.add(MemberContactItem(
+                id: key,
+                name: (row['expediteur_nom'] ?? 'Membre').toString(),
+                email: key.contains('@') ? key : '',
+                role: 'Membre',
+                domain: 'Message reçu',
+              ));
+            }
+          }
+        } catch (_) {}
+
         if (mounted) {
           setState(() {
             _contacts = mapped;

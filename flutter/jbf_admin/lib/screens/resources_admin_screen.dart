@@ -272,10 +272,13 @@ class _ResourcesAdminScreenState extends State<ResourcesAdminScreen> {
                                             file: picked,
                                             bucket: 'documents',
                                           );
-                                          if (uploaded != null) {
+                                          if (uploaded != null && (uploaded.startsWith('http') || uploaded.startsWith('data:'))) {
                                             urlCtrl.text = uploaded;
                                           } else {
-                                            urlCtrl.text = picked.path;
+                                            urlCtrl.clear();
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Le fichier n\'a pas pu être envoyé. Réessayez avec un fichier de moins de 1 Mo, ou partagez un lien.')),
+                                            );
                                           }
                                         }
                                         setDlgState(() => isUploading = false);
@@ -353,55 +356,69 @@ class _ResourcesAdminScreenState extends State<ResourcesAdminScreen> {
                 Navigator.of(ctx).pop();
                 setState(() => _isLoading = true);
 
+                final payload = {
+                  'titre': titreCtrl.text.trim(),
+                  'categorie': selectedCat,
+                  'type_fichier': selectedType,
+                  'taille': tailleCtrl.text.trim(),
+                  'description': descCtrl.text.trim(),
+                  'fichier_url': urlCtrl.text.trim(),
+                };
+                http.Response res;
                 try {
                   if (isEditing) {
-                    await http.patch(
+                    res = await http.patch(
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/ressources_hse?id=eq.${item.id}'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
                         'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
                         'Content-Type': 'application/json',
+                        'Prefer': 'return=minimal',
                       },
-                      body: jsonEncode({
-                        'titre': titreCtrl.text.trim(),
-                        'categorie': selectedCat,
-                        'type_fichier': selectedType,
-                        'taille': tailleCtrl.text.trim(),
-                        'description': descCtrl.text.trim(),
-                        'fichier_url': urlCtrl.text.trim(),
-                      }),
+                      body: jsonEncode(payload),
                     );
                   } else {
-                    await http.post(
+                    res = await http.post(
                       Uri.parse('${AppConfig.supabaseUrl}/rest/v1/ressources_hse'),
                       headers: {
                         'apikey': AppConfig.supabaseAnonKey,
                         'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
                         'Content-Type': 'application/json',
+                        'Prefer': 'return=representation',
                       },
-                      body: jsonEncode({
-                        'titre': titreCtrl.text.trim(),
-                        'categorie': selectedCat,
-                        'type_fichier': selectedType,
-                        'taille': tailleCtrl.text.trim(),
-                        'description': descCtrl.text.trim(),
-                        'fichier_url': urlCtrl.text.trim(),
-                        'created_at': DateTime.now().toIso8601String(),
-                      }),
-                    );
-                  }
-                  await _loadResources();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(isEditing ? 'Ressource mise à jour.' : 'Ressource ajoutée et mise à disposition des membres.'),
-                        backgroundColor: AppConfig.successGreen,
-                      ),
+                      body: jsonEncode(payload),
                     );
                   }
                 } catch (e) {
-                  setState(() => _isLoading = false);
+                  if (mounted) {
+                    setState(() => _isLoading = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('La ressource n\'a pas été enregistrée. $e'), backgroundColor: AppConfig.dangerRed),
+                    );
+                  }
+                  return;
                 }
+
+                final ok = res.statusCode >= 200 && res.statusCode < 300;
+                await _loadResources();
+                if (!mounted) return;
+                String detail = '';
+                if (!ok) {
+                  try {
+                    final decoded = jsonDecode(res.body);
+                    if (decoded is Map && decoded['message'] != null) detail = decoded['message'].toString();
+                  } catch (_) {
+                    detail = res.body;
+                  }
+                }
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(ok
+                        ? (isEditing ? 'Ressource mise à jour.' : 'Ressource enregistrée. Les membres peuvent la consulter.')
+                        : 'La ressource n\'a pas été enregistrée. ${detail.isEmpty ? 'Réessayez avec un lien, ou un fichier de moins de 400 Ko.' : detail}'),
+                    backgroundColor: ok ? AppConfig.successGreen : AppConfig.dangerRed,
+                  ),
+                );
               },
               child: Text(isEditing ? 'Enregistrer' : 'Publier la Ressource'),
             ),

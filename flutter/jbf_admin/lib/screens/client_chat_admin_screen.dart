@@ -60,6 +60,13 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
     super.dispose();
   }
 
+  String _initials(String value) {
+    final clean = value.trim();
+    if (clean.length >= 2) return clean.substring(0, 2).toUpperCase();
+    if (clean.isNotEmpty) return clean.toUpperCase();
+    return 'CL';
+  }
+
   Future<void> _loadClients() async {
     setState(() => _isLoading = true);
     final List<ClientChatItem> mapped = [];
@@ -144,17 +151,20 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
 
     // 3. Si un client spécifique a été demandé (ex: suite à l'acceptation d'un devis)
     if (widget.preselectedClientId != null && widget.preselectedClientId!.isNotEmpty) {
+      final wantedId = widget.preselectedClientId!.trim().toLowerCase();
+      final wantedEmail = (widget.preselectedClientEmail ?? '').trim().toLowerCase();
       final alreadyThere = mapped.any((c) =>
-          c.id == widget.preselectedClientId ||
-          (widget.preselectedClientEmail != null && c.clientEmail == widget.preselectedClientEmail));
+          c.id.trim().toLowerCase() == wantedId ||
+          (wantedEmail.isNotEmpty && c.clientEmail.trim().toLowerCase() == wantedEmail));
       if (!alreadyThere) {
+        final company = (widget.preselectedCompany ?? '').trim();
         mapped.insert(
           0,
           ClientChatItem(
-            id: widget.preselectedClientId!,
+            id: wantedId,
             clientName: widget.preselectedClientName ?? 'Client Partenaire',
-            clientEmail: widget.preselectedClientEmail ?? '',
-            company: widget.preselectedCompany ?? 'Demandeur de Devis',
+            clientEmail: wantedEmail,
+            company: company.isNotEmpty ? company : 'Demandeur de Devis',
             lastMessage: 'Devis accepté — Début des échanges',
             lastDate: DateTime.now(),
             unreadCount: 0,
@@ -167,11 +177,13 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
       setState(() {
         _clients = mapped;
         if (_clients.isNotEmpty) {
-          if (widget.preselectedClientId != null) {
+          if (widget.preselectedClientId != null && widget.preselectedClientId!.isNotEmpty) {
+            final wantedId = widget.preselectedClientId!.trim().toLowerCase();
+            final wantedEmail = (widget.preselectedClientEmail ?? '').trim().toLowerCase();
             _selectedClient = _clients.firstWhere(
               (c) =>
-                  c.id == widget.preselectedClientId ||
-                  (widget.preselectedClientEmail != null && c.clientEmail == widget.preselectedClientEmail),
+                  c.id.trim().toLowerCase() == wantedId ||
+                  (wantedEmail.isNotEmpty && c.clientEmail.trim().toLowerCase() == wantedEmail),
               orElse: () => _clients.first,
             );
           } else {
@@ -188,8 +200,8 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
     List<Map<String, dynamic>> realMessages = [];
 
     try {
-      final idCanal = 'client_${client.id}';
-      final emailCanal = client.clientEmail.isNotEmpty ? 'client_${client.clientEmail}' : '';
+      final idCanal = 'client_${client.id.trim().toLowerCase()}';
+      final emailCanal = client.clientEmail.trim().isNotEmpty ? 'client_${client.clientEmail.trim().toLowerCase()}' : '';
       final filter = emailCanal.isNotEmpty && emailCanal != idCanal
           ? 'or=(canal_type.eq.${Uri.encodeComponent(idCanal)},canal_type.eq.${Uri.encodeComponent(emailCanal)})'
           : 'canal_type=eq.${Uri.encodeComponent(idCanal)}';
@@ -250,7 +262,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
       final emailCanal = _selectedClient!.clientEmail.trim().isNotEmpty
           ? 'client_${_selectedClient!.clientEmail.trim().toLowerCase()}'
           : '';
-      final idCanal = 'client_${_selectedClient!.id}';
+      final idCanal = 'client_${_selectedClient!.id.trim().toLowerCase()}';
       final primaryCanal = emailCanal.isNotEmpty ? emailCanal : idCanal;
 
       await http.post(
@@ -420,12 +432,18 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
           const SizedBox(height: 18),
 
           Expanded(
-            child: Row(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < 780;
+                final showList = !narrow || _selectedClient == null;
+                final showChat = !narrow || _selectedClient != null;
+                return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Liste gauche : Clients
-                Container(
-                  width: 320,
+                if (showList)
+                SizedBox(
+                  width: narrow ? constraints.maxWidth : 320,
+                  child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
@@ -463,7 +481,7 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
                                     leading: CircleAvatar(
                                       backgroundColor: isSel ? AppConfig.brandPink : Colors.grey.shade200,
                                       foregroundColor: isSel ? Colors.white : AppConfig.blackText,
-                                      child: Text(cl.company.substring(0, 2).toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                      child: Text(_initials(cl.company), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                     ),
                                     title: Text(cl.company, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
                                     subtitle: Text(cl.lastMessage, style: TextStyle(fontSize: 11, color: Colors.grey.shade600), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -485,9 +503,10 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 18),
+                ),
+                if (showList && showChat) const SizedBox(width: 18),
 
-                // Panneau droit : Conversation
+                if (showChat)
                 Expanded(
                   child: Container(
                     decoration: BoxDecoration(
@@ -509,11 +528,17 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
                                 ),
                                 child: Row(
                                   children: [
+                                    if (narrow)
+                                      IconButton(
+                                        tooltip: 'Retour aux clients',
+                                        onPressed: () => setState(() => _selectedClient = null),
+                                        icon: const Icon(Icons.arrow_back),
+                                      ),
                                     CircleAvatar(
                                       backgroundColor: AppConfig.brandPink,
                                       foregroundColor: Colors.white,
                                       radius: 18,
-                                      child: Text(_selectedClient!.company.substring(0, 2).toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                      child: Text(_initials(_selectedClient!.company), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
@@ -630,6 +655,8 @@ class _ClientChatAdminScreenState extends State<ClientChatAdminScreen> {
                   ),
                 ),
               ],
+            );
+              },
             ),
           ),
         ],
